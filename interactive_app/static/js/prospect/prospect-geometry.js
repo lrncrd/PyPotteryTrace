@@ -703,7 +703,7 @@
             if (outline) {
                 const id = g.getAttribute('id');
                 prospects.push({
-                    id, name: id.replace(/^element_/, '').replace(/_/g, ' '), kind: 'prospect', group: g,
+                    id, name: id.replace(/^element_/, '').replace(/_/g, ' ').replace(/^Prospectus\b/, 'Prospect'), kind: 'prospect', group: g,
                     outline, rings: [outline], outlineD, bbox: bbox(outline)
                 });
             }

@@ -4751,6 +4751,12 @@ textarea {
     pointer-events: none;
 }
 
+/* Phases of the Prospect Canvas: only the active one's panels are shown */
+.prospect-phases { margin-top: 4px; }
+.prospect-phases .macos-segment.disabled { opacity: 0.45; cursor: not-allowed; }
+.prospect-tools .mode-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.prospect-save-status { font-size: 0.875rem; font-weight: 600; color: var(--text-secondary, #475569); margin: 0; }
+
 #prospect-reseed-btn {
     margin-top: 4px;
 }

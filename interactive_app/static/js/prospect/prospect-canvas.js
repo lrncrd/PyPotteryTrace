@@ -79,7 +79,10 @@
         custom: { label: 'Custom' }    // keeps what it has: the shoulders and points can be shaped in the Side view
     };
 
-    const TOOL_KEYS ={ v: 'select', h: 'pan', b: 'band', p: 'polyline', f: 'freehand', s: 'stamp' };
+    const TOOL_KEYS = { v: 'select', h: 'pan', b: 'band', p: 'polyline', f: 'freehand', m: 'stamp' };
+    const PHASE_KEYS = { 1: 'shading', 2: 'decorations', 3: 'handles' };
+    // the tools each phase draws with (Select and Pan work everywhere)
+    const PHASE_TOOLS = { shading: [], decorations: ['band', 'polyline', 'freehand', 'stamp'], handles: ['handle', 'place'] };
     const HIT_PX = 10;  // screen px
 
     class ProspectCanvas {
@@ -115,7 +118,9 @@
             this.ox = 0;
             this.oy = 0;
 
-            this.tool = 'band';
+            this.phase = 'shading';     // kept for the session: the tab reopens where it was left
+            this.tool = 'select';
+            this.decoTool = 'band';     // last path mode, back when the Decorations phase is entered
             this.presetId = 'double-groove';
             this.presetParams = {};
             this.selectedId = null;
@@ -219,11 +224,17 @@
             this.items = this.scene.prospects.concat(this.scene.parts);
             const select = document.getElementById('prospect-element-select');
             select.innerHTML = '';
-            this.items.forEach(pr => {
-                const opt = document.createElement('option');
-                opt.value = pr.id;
-                opt.textContent = pr.name;
-                select.appendChild(opt);
+            [['Prospects', this.scene.prospects], ['Side views', this.scene.parts]].forEach(([label, list]) => {
+                if (!list.length) return;
+                const group = document.createElement('optgroup');
+                group.label = label;
+                list.forEach(pr => {
+                    const opt = document.createElement('option');
+                    opt.value = pr.id;
+                    opt.textContent = pr.name;
+                    group.appendChild(opt);
+                });
+                select.appendChild(group);
             });
 
             if (!this.items.length) {
@@ -273,6 +284,7 @@
         setProspect(id, fit = true) {
             if (this.prospect && this.prospect.id !== id) this.commitToDocument();
             this.loadItem(id);
+            if (this.phase === 'handles' && !this.handlesAvailable) this.setPhase('shading', false);
             document.getElementById('prospect-element-select').value = id;
             if (fit) this.fitView();
             this.updateUI();
@@ -521,6 +533,8 @@
         get selectedFront() {
             return this.model && this.selectedFrontId ? this.model.fronts.find(f => f.id === this.selectedFrontId) : null;
         }
+
+        get dockAllowed() { return this.handlesAvailable && this.phase === 'handles'; }
 
         get handlesAvailable() {
             return !!(this.scene && this.prospect && this.prospect.kind === 'prospect' &&
@@ -922,7 +936,7 @@
             document.getElementById('prospect-front-place').disabled = none;
             document.getElementById('prospect-front-derive').disabled = none;
             const list = document.getElementById('prospect-fronts-list');
-            list.innerHTML = '';
+            list.innerHTML = this.model.fronts.length ? '' : '<p class="empty-message">No handles or lugs yet</p>';
             this.model.fronts.forEach((f, i) => {
                 const row = document.createElement('div');
                 row.className = 'prospect-deco-row' + (f.id === this.selectedFrontId ? ' active' : '');
@@ -1118,12 +1132,14 @@
             const editor = window.svgEditor;
             if (!editor || !editor.svgData || !editor.currentProjectId || !editor.sessionId) return;
             clearTimeout(this.saveTimer);
-            this.saveTimer = setTimeout(() => {
+            this.setSaveStatus('Saving…');
+            this.saveTimer = setTimeout(async () => {
                 // (not while something is being drawn or dragged)
                 if (this.action || this.frontPts.length || this.polyPts.length) { this.scheduleSave(); return; }
                 this.commitToDocument();
-                editor.exportModifiedSVG({ silent: true });
                 this.dirty = false;
+                const ok = await editor.exportModifiedSVG({ silent: true });
+                this.setSaveStatus(ok ? 'Saved ✓' : 'Not saved: the project could not be written (Ctrl+S to retry)');
             }, 2000);
         }
 
@@ -1163,8 +1179,11 @@
             if (!window.svgEditor || !window.svgEditor.svgData) return;
             this.cancelDrawing();
             this.commitToDocument();
-            await window.svgEditor.exportModifiedSVG();
-            this.dirty = false;
+            clearTimeout(this.saveTimer);
+            this.setSaveStatus('Saving…');
+            const ok = await window.svgEditor.exportModifiedSVG({ silent: true });
+            this.setSaveStatus(ok ? 'Saved ✓' : 'Not saved: the project could not be written (Ctrl+S to retry)');
+            this.dirty = !ok;
         }
 
         // ------------------------------------------------------------------
@@ -1515,6 +1534,9 @@
             document.querySelectorAll('[data-prospect-tool]').forEach(btn => {
                 btn.addEventListener('click', () => this.setTool(btn.dataset.prospectTool));
             });
+            document.querySelectorAll('input[name="prospect-phase"]').forEach(r => {
+                r.addEventListener('change', () => this.setPhase(r.value));
+            });
             document.querySelectorAll('input[name="prospect-shading-mode"]').forEach(r => {
                 r.addEventListener('change', () => this.setShadingMode(r.value));
             });
@@ -1559,7 +1581,6 @@
             on('prospect-reset-brush', 'click', () => this.resetBrush());
             on('prospect-reset-shading', 'click', () => this.resetShading());
             on('prospect-reset-surface', 'click', () => this.resetSurface());
-            on('prospect-save-btn', 'click', () => this.save());
         }
 
         screenPoint(e) {
@@ -1622,8 +1643,10 @@
             this.redraw();
         }
 
+        // Select picks what the phase works on: decorations in Decorations, parts in Handles; in every phase a
+        // click on another element of the drawing makes it the current one
         startSelectDrag(ip) {
-            if (this.startFrontDrag(ip)) return;
+            if (this.phase === 'handles' && this.startFrontDrag(ip)) return;
             const sel = this.selected;
             if (sel) {
                 const tol = HIT_PX / this.scale;
@@ -1633,8 +1656,8 @@
                     return;
                 }
             }
-            const hit = this.hitDecoration(ip.x, ip.y);
-            const frontId = hit ? null : this.hitFront(ip.x, ip.y);
+            const hit = this.phase === 'decorations' ? this.hitDecoration(ip.x, ip.y) : null;
+            const frontId = this.phase === 'handles' ? this.hitFront(ip.x, ip.y) : null;
             // Nothing of the current element: another element of the drawing becomes the current one
             if (!hit && !frontId && this.showAll && !G().pointInPolygon(ip.x, ip.y, this.prospect.outline)) {
                 const other = this.hitOtherItem(ip.x, ip.y);
@@ -1795,25 +1818,94 @@
             }
             if (e.key === 'Enter') { this.finishPolyline(); return; }
             if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelected(); return; }
+            if (PHASE_KEYS[e.key]) { this.setPhase(PHASE_KEYS[e.key]); return; }
             const tool = TOOL_KEYS[e.key.toLowerCase()];
             if (tool) this.setTool(tool);
         }
 
+        // Only the stamping brushes can place a single mark
+        get canStamp() { return (this.presetParams[this.presetId] || {}).brush === 'impressions'; }
+
         setTool(tool) {
+            // a drawing tool belongs to one phase; Select and Pan to all
+            if (tool !== 'select' && tool !== 'pan' && !PHASE_TOOLS[this.phase].includes(tool)) return;
+            if (tool === 'stamp' && !this.canStamp) return;
             if (tool !== 'handle') this.frontPts = [];
             if (tool !== 'polyline' && this.polyPts.length) this.finishPolyline();
-            // The Stamp tool places single marks: only the stamping brushes can do that
-            if (tool === 'stamp' && (this.presetParams[this.presetId] || {}).brush !== 'impressions') this.presetId = 'bosses';
+            if (PHASE_TOOLS.decorations.includes(tool)) this.decoTool = tool;
             this.tool = tool;
             this.updateUI();
             this.redraw();
         }
 
+        // With a decoration selected the brush is changed on it; otherwise it is the brush of the next one
         setPreset(id) {
+            const sel = this.selected;
+            if (sel) {
+                const fresh = this.presetParams[id];
+                const keep = {};
+                ['seed', 'single'].forEach(k => { if (k in sel.params) keep[k] = sel.params[k]; });
+                Object.assign(sel, { preset: id, brush: fresh.brush, params: Object.assign({}, fresh.params, keep) });
+                this.rebuildDecoration(sel);
+                this.recomputeShading();
+                this.pushHistory();
+                this.updateUI();
+                this.redraw();
+                return;
+            }
             this.presetId = id;
-            if (this.tool === 'select' || this.tool === 'pan') this.tool = 'band';
-            if (this.tool === 'stamp' && (this.presetParams[id] || {}).brush !== 'impressions') this.tool = 'band';
-            this.select(null);
+            if (this.tool === 'select' || this.tool === 'pan') this.tool = this.decoTool;
+            // (a brush that cannot stamp: the path goes back to Band, shown in the Path panel)
+            if (this.tool === 'stamp' && !this.canStamp) this.tool = this.decoTool = 'band';
+            this.updateUI();
+            this.redraw();
+        }
+
+        // Shading, Decorations or Handles: the panels and the tools of that phase only
+        setPhase(phase, refresh = true) {
+            if (phase === 'handles' && !this.handlesAvailable) return;
+            this.cancelDrawing();
+            this.phase = phase;
+            this.selectedId = null;
+            this.selectedFrontId = null;
+            this.tool = phase === 'decorations' ? (this.decoTool === 'stamp' && !this.canStamp ? 'band' : this.decoTool) : 'select';
+            if (refresh) { this.updateUI(); this.redraw(); }
+        }
+
+        updatePhaseUI() {
+            document.querySelectorAll('.prospect-phase').forEach(el => {
+                el.style.display = el.dataset.phase === this.phase ? '' : 'none';
+            });
+            document.querySelectorAll('input[name="prospect-phase"]').forEach(r => {
+                r.checked = r.value === this.phase;
+                r.closest('label').classList.toggle('active', r.checked);
+            });
+            const handles = document.querySelector('input[name="prospect-phase"][value="handles"]');
+            if (handles) {
+                handles.disabled = !this.handlesAvailable;
+                const label = handles.closest('label');
+                label.classList.toggle('disabled', handles.disabled);
+                label.title = this.handlesAvailable ? 'Handles and lugs (3)'
+                    : this.prospect && this.prospect.kind !== 'prospect' ? 'Handles are placed on a prospect, not on a side view'
+                        : 'Handles need a vectorized Profile and the rotation center';
+            }
+            const stamp = document.querySelector('[data-prospect-tool="stamp"]');
+            if (stamp) stamp.disabled = !this.canStamp;
+            // the objects of the phase
+            const objects = document.getElementById('prospect-objects-panel');
+            if (objects) objects.style.display = this.phase === 'shading' ? 'none' : '';
+            const decoList = document.getElementById('prospect-decorations-list');
+            const frontList = document.getElementById('prospect-fronts-list');
+            if (decoList) decoList.style.display = this.phase === 'decorations' ? '' : 'none';
+            if (frontList) frontList.style.display = this.phase === 'handles' ? '' : 'none';
+            const title = document.getElementById('prospect-objects-title');
+            if (title) title.textContent = this.phase === 'handles' ? 'Handles and lugs' : 'Decorations';
+        }
+
+        // What the status line under the panels says about the project file
+        setSaveStatus(text) {
+            const el = document.getElementById('prospect-save-status');
+            if (el) el.textContent = text;
         }
 
         // ------------------------------------------------------------------
@@ -1840,6 +1932,7 @@
         }
 
         updateUI() {
+            this.updatePhaseUI();
             document.querySelectorAll('[data-prospect-tool]').forEach(btn => {
                 btn.classList.toggle('active', btn.dataset.prospectTool === this.tool);
             });
@@ -1850,8 +1943,6 @@
             }
             const del = document.getElementById('prospect-delete-btn');
             if (del) del.disabled = !this.selected && !this.selectedFront;
-            const save = document.getElementById('prospect-save-btn');
-            if (save) save.disabled = !this.prospect;
             this.canvas.style.cursor = this.tool === 'pan' ? 'grab' : (this.tool === 'select' ? 'default' : 'crosshair');
             this.updateUndoButtons();
             this.updateShadingPanel();

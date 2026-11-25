@@ -104,7 +104,7 @@
 
         setVisible(v) {
             this.visible = v;
-            this.dock.style.display = v && this.pc.handlesAvailable ? '' : 'none';
+            this.dock.style.display = v && this.pc.dockAllowed ? '' : 'none';
             const btn = document.getElementById('prospect-dock-toggle');
             if (btn) btn.classList.toggle('active', v);
             this.resizeAll();
@@ -113,7 +113,7 @@
 
         // The dock follows the current element: it is only there for a vessel that can take applied parts
         sync() {
-            const available = this.pc.handlesAvailable;
+            const available = this.pc.dockAllowed;
             const btn = document.getElementById('prospect-dock-toggle');
             if (btn) btn.style.display = available ? '' : 'none';
             this.dock.style.display = this.visible && available ? '' : 'none';
@@ -134,7 +134,7 @@
 
         invalidate() {
             this.sync();
-            if (!this.visible || this.pending || !this.pc.handlesAvailable) return;
+            if (!this.visible || this.pending || !this.pc.dockAllowed) return;
             this.pending = true;
             requestAnimationFrame(() => {
                 this.pending = false;

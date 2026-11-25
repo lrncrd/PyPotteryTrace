@@ -3878,10 +3878,11 @@ class SVGEditor {
             } else {
                 throw new Error(data.error || 'Error while saving');
             }
+            return true;
 
         } catch (error) {
             console.error('Export error:', error);
-            if (silent) return;
+            if (silent) return false;
             if (window.app) {
                 window.app.showNotification('Error during export: ' + error.message, 'error');
             } else {

@@ -911,51 +911,99 @@
                 <aside class="sidebar left-sidebar">
                     <div class="panel">
                         <h2><i class="bi bi-brush"></i> Prospect Canvas</h2>
-                        <p style="font-size: 0.875rem; color: var(--text-dim); margin-bottom: 0.75rem;">
-                            Shade and decorate the front view. Shading comes from the profile revolved around the axis; decorations are drawn with brushes.
-                        </p>
                         <div class="form-group">
                             <label for="prospect-element-select">Element</label>
                             <select id="prospect-element-select" class="form-control"></select>
                         </div>
+                        <div class="macos-segmented-control prospect-phases" id="prospect-phases" role="radiogroup" aria-label="Phase">
+                            <label class="macos-segment active" title="Shading (1)">
+                                <input type="radio" name="prospect-phase" value="shading" checked>
+                                <span>1 Shading</span>
+                            </label>
+                            <label class="macos-segment" title="Decorations (2)">
+                                <input type="radio" name="prospect-phase" value="decorations">
+                                <span>2 Decorations</span>
+                            </label>
+                            <label class="macos-segment" id="prospect-phase-handles-label" title="Handles and lugs (3)">
+                                <input type="radio" name="prospect-phase" value="handles">
+                                <span>3 Handles</span>
+                            </label>
+                        </div>
                     </div>
-
+                    <div class="prospect-phase" data-phase="shading">
                     <div class="panel">
-                        <h2><i class="bi bi-tools"></i> Tools</h2>
+                        <h2><i class="bi bi-circle-half"></i> Shading</h2>
+                        <p id="prospect-shading-status" class="prospect-status" style="display: none;"></p>
+                        <div class="macos-segmented-control" id="prospect-shading-modes" role="radiogroup" aria-label="Shading mode">
+                            <label class="macos-segment">
+                                <input type="radio" name="prospect-shading-mode" value="none">
+                                <i class="bi bi-slash-circle"></i>
+                                <span>None</span>
+                            </label>
+                            <label class="macos-segment active">
+                                <input type="radio" name="prospect-shading-mode" value="stipple" checked>
+                                <i class="bi bi-grip-horizontal"></i>
+                                <span>Stipple</span>
+                            </label>
+                            <label class="macos-segment">
+                                <input type="radio" name="prospect-shading-mode" value="tone">
+                                <i class="bi bi-circle-half"></i>
+                                <span>Tone</span>
+                            </label>
+                        </div>
+                        <div id="prospect-shading-controls" style="margin-top: 12px;"></div>
+                        <div id="prospect-surface-panel" style="display: none;">
+                            <h4 class="prospect-preset-family">Handle section</h4>
+                            <p class="prospect-status">Side view: the silhouette is shaded as a strap with rounded edges.</p>
+                            <div id="prospect-surface-controls"></div>
+                            <button id="prospect-reset-surface" class="btn btn-secondary" style="width: 100%; margin-bottom: 6px;">Reset side edges</button>
+                        </div>
+                        <button id="prospect-reseed-btn" class="btn btn-secondary" style="width: 100%;">
+                            <i class="bi bi-shuffle"></i> New dot pattern
+                        </button>
+                        <button id="prospect-reset-shading" class="btn btn-secondary" style="width: 100%; margin-top: 6px;">
+                            Reset shading
+                        </button>
+                    </div>
+                    </div>
+                    <div class="prospect-phase" data-phase="decorations" style="display: none;">
+                    <div class="panel">
+                        <h2><i class="bi bi-bezier2"></i> Path</h2>
                         <div class="mode-selector prospect-tools">
-                            <button class="mode-btn" data-prospect-tool="select" title="Select, move and edit decorations (V)">
-                                <span class="mode-icon"><i class="bi bi-cursor"></i></span>
-                                <span>Select</span>
-                                <span class="mode-desc">Move, edit vertices (V)</span>
-                            </button>
-                            <button class="mode-btn" data-prospect-tool="pan" title="Pan the view (H)">
-                                <span class="mode-icon"><i class="bi bi-arrows-move"></i></span>
-                                <span>Pan</span>
-                                <span class="mode-desc">Drag to move (H)</span>
-                            </button>
                             <button class="mode-btn active" data-prospect-tool="band" title="Horizontal band across the prospect (B)">
                                 <span class="mode-icon"><i class="bi bi-distribute-vertical"></i></span>
                                 <span>Band</span>
-                                <span class="mode-desc">Tap a height (B)</span>
+                                <span class="mode-desc">Click a height (B)</span>
                             </button>
                             <button class="mode-btn" data-prospect-tool="polyline" title="Click the vertices, double-click or Enter to finish (P)">
                                 <span class="mode-icon"><i class="bi bi-activity"></i></span>
                                 <span>Polyline</span>
-                                <span class="mode-desc">Zig-zag, double-click ends (P)</span>
-                            </button>
-                            <button class="mode-btn" data-prospect-tool="stamp" title="Place a single mark: bosses, impressions (S)">
-                                <span class="mode-icon"><i class="bi bi-record-circle"></i></span>
-                                <span>Stamp</span>
-                                <span class="mode-desc">One mark per tap (S)</span>
+                                <span class="mode-desc">Double-click ends (P)</span>
                             </button>
                             <button class="mode-btn" data-prospect-tool="freehand" title="Draw freely, best with a pen (F)">
                                 <span class="mode-icon"><i class="bi bi-pencil"></i></span>
                                 <span>Freehand</span>
                                 <span class="mode-desc">Pen or mouse (F)</span>
                             </button>
+                            <button class="mode-btn" data-prospect-tool="stamp" title="One mark per click: impression and applied brushes only (M)">
+                                <span class="mode-icon"><i class="bi bi-record-circle"></i></span>
+                                <span>Single mark</span>
+                                <span class="mode-desc">One per click (M)</span>
+                            </button>
                         </div>
                     </div>
-
+                    <div class="panel">
+                        <h2><i class="bi bi-palette"></i> Brush</h2>
+                        <div id="prospect-brush-presets"></div>
+                        <h3 id="prospect-params-title" class="prospect-subtitle"></h3>
+                        <canvas id="prospect-brush-preview" class="prospect-brush-preview" title="Preview of the brush on a sample path"></canvas>
+                        <div id="prospect-brush-params"></div>
+                        <button id="prospect-reset-brush" class="btn btn-secondary" style="width: 100%; margin-top: 6px;">
+                            Reset brush
+                        </button>
+                    </div>
+                    </div>
+                    <div class="prospect-phase" data-phase="handles" style="display: none;">
                     <div class="panel" id="prospect-handles-panel" style="display: none;">
                         <h2><i class="bi bi-link-45deg"></i> Handles and lugs</h2>
                         <p class="prospect-status">Applied parts, each one from its section drawn next to the profile (segment it as Handle or Application). Trace the outline on the original drawing (the drawing rules), or place a default shape and adjust it in the 3D views (the 3D proposes; adopt it to edit its outline).</p>
@@ -978,7 +1026,6 @@
                         <button id="prospect-front-derive" class="btn btn-secondary" style="width: 100%; margin-top: 6px;">
                             <i class="bi bi-plus-circle"></i> Place a default shape
                         </button>
-                        <div id="prospect-fronts-list" style="margin-top: 8px;"></div>
                         <button id="prospect-front-adopt" class="btn btn-secondary" style="width: 100%; display: none;">
                             <i class="bi bi-check2-square"></i> Adopt the outline from the 3D
                         </button>
@@ -1006,17 +1053,10 @@
                         </div>
                         <div id="prospect-front-controls"></div>
                     </div>
-
-                    <div class="panel">
-                        <h2><i class="bi bi-palette"></i> Brush</h2>
-                        <div id="prospect-brush-presets"></div>
-                        <h3 id="prospect-params-title" class="prospect-subtitle"></h3>
-                        <canvas id="prospect-brush-preview" class="prospect-brush-preview" title="Preview of the brush on a sample path"></canvas>
-                        <div id="prospect-brush-params"></div>
-                        <button id="prospect-reset-brush" class="btn btn-secondary" style="width: 100%; margin-top: 6px;">
-                            Reset brush
-                        </button>
                     </div>
+
+
+
                 </aside>
 
                 <main class="canvas-area">
@@ -1067,6 +1107,9 @@
                     </div>
 
                     <div class="canvas-toolbar">
+                        <button class="toolbar-btn" data-prospect-tool="select" title="Select: move and edit (V)"><i class="bi bi-cursor"></i></button>
+                        <button class="toolbar-btn" data-prospect-tool="pan" title="Pan: drag to move (H or Space)"><i class="bi bi-hand-index"></i></button>
+                        <div class="toolbar-divider"></div>
                         <button id="prospect-zoom-in" class="toolbar-btn" title="Zoom In"><i class="bi bi-zoom-in"></i></button>
                         <button id="prospect-zoom-out" class="toolbar-btn" title="Zoom Out"><i class="bi bi-zoom-out"></i></button>
                         <button id="prospect-fit" class="toolbar-btn" title="Fit the prospect"><i class="bi bi-arrows-fullscreen"></i></button>
@@ -1081,41 +1124,13 @@
                 </main>
 
                 <aside class="sidebar right-sidebar">
-                    <div class="panel">
-                        <h2><i class="bi bi-circle-half"></i> Shading</h2>
-                        <p id="prospect-shading-status" class="prospect-status" style="display: none;"></p>
-                        <div class="macos-segmented-control" id="prospect-shading-modes" role="radiogroup" aria-label="Shading mode">
-                            <label class="macos-segment">
-                                <input type="radio" name="prospect-shading-mode" value="none">
-                                <i class="bi bi-slash-circle"></i>
-                                <span>None</span>
-                            </label>
-                            <label class="macos-segment active">
-                                <input type="radio" name="prospect-shading-mode" value="stipple" checked>
-                                <i class="bi bi-grip-horizontal"></i>
-                                <span>Stipple</span>
-                            </label>
-                            <label class="macos-segment">
-                                <input type="radio" name="prospect-shading-mode" value="tone">
-                                <i class="bi bi-circle-half"></i>
-                                <span>Tone</span>
-                            </label>
+                    <div class="panel" id="prospect-objects-panel">
+                        <h2><i class="bi bi-list-ul"></i> <span id="prospect-objects-title">Decorations</span></h2>
+                        <div id="prospect-decorations-list" class="segments-list">
+                            <p class="empty-message">No decorations yet</p>
                         </div>
-                        <div id="prospect-shading-controls" style="margin-top: 12px;"></div>
-                        <div id="prospect-surface-panel" style="display: none;">
-                            <h4 class="prospect-preset-family">Handle section</h4>
-                            <p class="prospect-status">Side view: the silhouette is shaded as a strap with rounded edges.</p>
-                            <div id="prospect-surface-controls"></div>
-                            <button id="prospect-reset-surface" class="btn btn-secondary" style="width: 100%; margin-bottom: 6px;">Reset side edges</button>
-                        </div>
-                        <button id="prospect-reseed-btn" class="btn btn-secondary" style="width: 100%;">
-                            <i class="bi bi-shuffle"></i> New dot pattern
-                        </button>
-                        <button id="prospect-reset-shading" class="btn btn-secondary" style="width: 100%; margin-top: 6px;">
-                            Reset shading
-                        </button>
+                        <div id="prospect-fronts-list" class="segments-list"></div>
                     </div>
-
                     <div class="panel">
                         <h2><i class="bi bi-image"></i> Reference</h2>
                         <div class="form-group">
@@ -1129,22 +1144,15 @@
                             <input type="range" id="prospect-bg-opacity" class="slider" min="0.05" max="1" step="0.05" value="0.35">
                         </div>
                     </div>
-
                     <div class="panel">
-                        <h2><i class="bi bi-list-ul"></i> Decorations</h2>
-                        <div id="prospect-decorations-list" class="segments-list">
-                            <p class="empty-message">No decorations yet</p>
-                        </div>
-                    </div>
-
-                    <div class="panel">
-                        <button id="prospect-save-btn" class="btn btn-primary btn-large" disabled>
-                            <i class="bi bi-floppy"></i> Save to Project
-                        </button>
-                        <p style="font-size: 0.83rem; color: var(--text-dim); margin-top: 8px; margin-bottom: 0;">
-                            Saves the drawing (with shading and decorations) like "Save Modified SVG" in the SVG Editor. Reopening it keeps everything editable.
+                        <p id="prospect-save-status" class="prospect-save-status">Saved automatically</p>
+                        <p style="font-size: 0.83rem; color: var(--text-dim); margin-top: 4px; margin-bottom: 0;">
+                            Every change is saved to the project after a moment; Ctrl+S saves at once. Reopening it keeps everything editable.
                         </p>
                     </div>
+
+
+
                 </aside>
             </div>
         </div>
@@ -1770,12 +1778,13 @@
                 </div>
                 <div class="shortcuts-section" style="margin-top: 15px;">
                     <h4>Prospect Canvas</h4>
+                    <div class="shortcut-row"><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> <span>Shading / Decorations / Handles</span></div>
                     <div class="shortcut-row"><kbd>V</kbd> <span>Select</span></div>
                     <div class="shortcut-row"><kbd>H</kbd> / <kbd>Space</kbd> <span>Pan</span></div>
                     <div class="shortcut-row"><kbd>B</kbd> <span>Band</span></div>
                     <div class="shortcut-row"><kbd>P</kbd> <span>Polyline (Enter / double-click to finish)</span></div>
                     <div class="shortcut-row"><kbd>F</kbd> <span>Freehand</span></div>
-                    <div class="shortcut-row"><kbd>S</kbd> <span>Stamp (single mark)</span></div>
+                    <div class="shortcut-row"><kbd>M</kbd> <span>Single mark</span></div>
                     <div class="shortcut-row"><kbd>Right-click</kbd> <span>Finish the polyline</span></div>
                     <div class="shortcut-row"><kbd>Del</kbd> <span>Delete the selected decoration or part</span></div>
                     <div class="shortcut-row"><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> or <kbd>Ctrl</kbd> + <kbd>Y</kbd> <span>Undo / Redo</span></div>

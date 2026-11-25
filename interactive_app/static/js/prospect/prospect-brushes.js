@@ -373,7 +373,6 @@
         { key: 'angle', label: 'Angle to path (°)', type: 'range', min: -90, max: 90, step: 1, unitless: true, group: 'Shape' },
         { key: 'filled', label: 'Filled', type: 'check', unitless: true, group: 'Shape' },
         { key: 'strokeWidth', label: 'Outline width', type: 'range', min: 0.3, max: 6, step: 0.1, group: 'Shape' },
-        { key: 'single', label: 'Single mark (no path)', type: 'check', unitless: true, group: 'Layout' },
         { key: 'spacing', label: 'Spacing', type: 'range', min: 1, max: 60, step: 0.5, group: 'Layout' },
         { key: 'rows', label: 'Rows', type: 'range', min: 1, max: 4, step: 1, unitless: true, group: 'Layout' },
         { key: 'rowGap', label: 'Row spacing', type: 'range', min: 1, max: 60, step: 0.5, group: 'Layout' },
