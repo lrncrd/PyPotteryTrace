@@ -394,7 +394,15 @@
             const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
             show('prospect-lume-reset', pf.axis === 'x' && pf.underPlan.length > 0);
             show('prospect-plan-shift', pf.axis === 'x');
+            show('prospect-plan-shift-label', pf.axis === 'x');
             show('prospect-side-reset', pf.axis === 'y');
+            // (a round, oval or as-drawn section cannot be edited: its buttons would do nothing)
+            const editable = !pf.sectionLocked && !pf.asDrawn;
+            ['prospect-sec-sym', 'prospect-sec-clear', 'prospect-sec-reset'].forEach(id => show(id, editable));
+            const title = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+            title('prospect-side-title', pf.axis === 'x' ? 'Section across' : 'Side');
+            title('prospect-top-title', pf.axis === 'x' ? 'From above and below' : 'From above');
+            title('prospect-view-slice-label', pf.axis === 'x' ? 'Position' : 'Height');
         }
 
         // The section across the strap of a horizontal handle or a lug at the position `slice` along its
@@ -688,8 +696,8 @@
                 ctx.fillStyle = '#475569';
                 ctx.font = '11px sans-serif';
                 ctx.fillText(!hole ? 'from above: the crest (blue)'
-                    : pn.key === 'up' ? 'from above: the crest (blue) and the upper opening of the lume (orange)'
-                        : 'from below: the crest (blue) and the lower opening of the lume (orange; dashed: the upper one)', 8, pn.y0 + 13);
+                    : pn.key === 'up' ? 'from above: the crest (blue) and the upper opening (orange)'
+                        : 'from below: the crest (blue) and the lower opening (orange; dashed: the upper one)', 8, pn.y0 + 13);
                 if (pn.key === 'up' && hp > 60) ctx.fillText(!hole ? 'for a hole: Hole through it, in the panel' : 'drag the nodes; click a curve: new node; double-click a node: remove it', 8, pn.y0 + 26);
                 if (pn.key === 'low') { ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, pn.y0 + 0.5); ctx.lineTo(v.w, pn.y0 + 0.5); ctx.stroke(); }
             }

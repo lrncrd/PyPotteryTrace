@@ -654,7 +654,7 @@
         const kRow = attachK(Uint8Array.from({ length: H }, (_, y) => (inner && inner.radius[y] > 0.5 ? 0 : 1)), kFull);
         // what the side view says: the thickness of the strap and the size of the lume
         let stats = `side view: strap ${Math.round(median(strap.length ? strap : all))} px thick`;
-        if (holes.length) { const hb = G().bbox(holes.flat()); stats += `, lume ${Math.round(hb.w)} x ${Math.round(hb.h)} px`; }
+        if (holes.length) { const hb = G().bbox(holes.flat()); stats += `, opening ${Math.round(hb.w)} x ${Math.round(hb.h)} px`; }
         return {
             // (theta 0: the frame of the views is the drawing's; uc: where the handle is across, from the axis)
             axis: 'y', spec, part, bb, theta: 0, uc, meanW, yTop, yBot, xmin: bb.x0, xmax: bb.x1, stats,

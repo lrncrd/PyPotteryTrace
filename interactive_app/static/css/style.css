@@ -4826,6 +4826,7 @@ textarea {
     height: 24px;
 }
 .prospect-dock-title select { font-size: 0.7rem; margin-left: auto; }
+.prospect-dock-label { font-size: 0.68rem; font-weight: 400; color: var(--text-dim, #64748b); white-space: nowrap; }
 .prospect-dock-view canvas {
     flex: 1; width: 100%; min-height: 0;
     background: #ffffff; border: 1px solid var(--border, #e2e8f0); border-radius: 6px;

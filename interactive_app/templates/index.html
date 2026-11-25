@@ -474,7 +474,7 @@
                             </div>
                             <div id="polygon-edit-controls" style="display: none;">
                                 <p style="font-size: 0.8rem; color: var(--text-dim); margin: 4px 0;">
-                                    <strong>Edit mode:</strong> Drag vertices to move. Click edge to add point. Right-click vertex to delete. The lume (orange) is edited the same way.
+                                    <strong>Edit mode:</strong> Drag vertices to move. Click edge to add point. Right-click vertex to delete. The opening (orange) is edited the same way.
                                 </p>
                                 <div class="form-group" style="margin: 8px 0;">
                                     <label for="simplify-slider" style="font-size: 0.85rem;">Simplification: <span id="simplify-value">15</span></label>
@@ -507,7 +507,7 @@
 
                         <div class="form-group lume-controls" id="lume-controls" style="display: none;">
                             <label class="form-label" style="font-weight: 600; font-size: 0.82rem; margin-bottom: 6px; display: block;">
-                                Lume (opening of the handle): <span id="lume-status">none</span>
+                                Opening of the handle: <span id="lume-status">none</span>
                             </label>
                             <div class="lume-buttons">
                                 <button id="lume-detect-btn" class="btn btn-secondary btn-small" disabled title="Look for the opening again, automatically">
@@ -523,7 +523,7 @@
                                     <i class="bi bi-x-circle"></i> Remove
                                 </button>
                             </div>
-                            <small style="color: var(--text-muted);">Edit Mask lets you drag the vertices of the lume too.</small>
+                            <small style="color: var(--text-muted);">Edit Mask lets you drag the vertices of the opening too.</small>
                         </div>
 
                         <div class="form-group">
@@ -915,7 +915,7 @@
                             Shade and decorate the front view. Shading comes from the profile revolved around the axis; decorations are drawn with brushes.
                         </p>
                         <div class="form-group">
-                            <label for="prospect-element-select">Prospect</label>
+                            <label for="prospect-element-select">Element</label>
                             <select id="prospect-element-select" class="form-control"></select>
                         </div>
                     </div>
@@ -994,7 +994,7 @@
                             </select>
                         </div>
                         <div class="form-group" id="prospect-front-lume-group" style="display: none; margin-top: 8px;">
-                            <label for="prospect-front-lume">Hole through it (lume), seen from above</label>
+                            <label for="prospect-front-lume">Opening, seen from above</label>
                             <select id="prospect-front-lume" class="form-control">
                                 <option value="none">No hole</option>
                                 <option value="hole">Closed round hole</option>
@@ -1014,7 +1014,7 @@
                         <canvas id="prospect-brush-preview" class="prospect-brush-preview" title="Preview of the brush on a sample path"></canvas>
                         <div id="prospect-brush-params"></div>
                         <button id="prospect-reset-brush" class="btn btn-secondary" style="width: 100%; margin-top: 6px;">
-                            <i class="bi bi-arrow-counterclockwise"></i> Reset brush to defaults
+                            Reset brush
                         </button>
                     </div>
                 </aside>
@@ -1024,25 +1024,27 @@
                         <canvas id="prospect-canvas"></canvas>
                         <div id="prospect-canvas-message" class="canvas-message">
                             <span class="message-icon"><i class="bi bi-brush" style="font-size: 2.5rem; color: var(--primary);"></i></span>
-                            <p>Vectorize a drawing with a Prospectus element to start</p>
+                            <p>Vectorize a drawing with a Prospect element (category Prospectus) to start</p>
                         </div>
                     </div>
 
                     <div class="prospect-dock" id="prospect-dock" style="display: none;">
                         <div class="prospect-dock-view">
-                            <div class="prospect-dock-title">Side
+                            <div class="prospect-dock-title"><span id="prospect-side-title">Side</span>
                                 <button id="prospect-side-reset" class="toolbar-btn" title="Back to the side view as drawn" style="margin-left: auto;"><i class="bi bi-arrow-counterclockwise"></i></button>
                             </div>
                             <canvas id="prospect-view-side"></canvas>
                         </div>
                         <div class="prospect-dock-view">
                             <div class="prospect-dock-title"><span id="prospect-top-title">From above</span>
-                                <input type="range" id="prospect-view-slice" min="0" max="100" value="50" title="Where the section is: height of a vertical handle, position along the length of a horizontal one" style="width: 90px; margin-left: auto;">
+                                <label class="prospect-dock-label" for="prospect-view-slice" id="prospect-view-slice-label" style="margin-left: auto;">Height</label>
+                                <input type="range" id="prospect-view-slice" min="0" max="100" value="50" title="Where the section is: height of a vertical handle, position along the length of a horizontal one" style="width: 90px;">
                                 <button id="prospect-sec-sym" class="toolbar-btn" title="The two shoulders of the section move together"><i class="bi bi-symmetry-vertical"></i></button>
                                 <button id="prospect-sec-clear" class="toolbar-btn" title="Remove the section edited at this height"><i class="bi bi-eraser"></i></button>
                                 <button id="prospect-sec-reset" class="toolbar-btn" title="One section for the whole handle again (Edge rounding)"><i class="bi bi-arrow-counterclockwise"></i></button>
-                                <input type="range" id="prospect-plan-shift" min="-30" max="30" step="0.5" value="0" title="Move the whole handle (crest and lume) out of the wall or into it" style="width: 80px; display: none;">
-                                <button id="prospect-lume-reset" class="toolbar-btn" title="Lume: back to the chosen shape, as deep as in the section drawn" style="display: none;"><i class="bi bi-circle"></i></button>
+                                <label class="prospect-dock-label" for="prospect-plan-shift" id="prospect-plan-shift-label" style="display: none;">Out / in</label>
+                                <input type="range" id="prospect-plan-shift" min="-30" max="30" step="0.5" value="0" title="Move the whole handle (crest and opening) out of the wall or into it" style="width: 80px; display: none;">
+                                <button id="prospect-lume-reset" class="toolbar-btn" title="Opening: back to the chosen shape, as deep as in the section drawn" style="display: none;"><i class="bi bi-circle"></i></button>
                             </div>
                             <canvas id="prospect-view-top"></canvas>
                         </div>
@@ -1054,6 +1056,7 @@
                                     <option value="none">vessel: hidden</option>
                                 </select>
                                 <button id="prospect-view-quads" class="toolbar-btn" title="Show the quads of the mesh"><i class="bi bi-grid-3x3"></i></button>
+                                <label class="prospect-dock-label" for="prospect-view-quad-size">Quad size</label>
                                 <input type="range" id="prospect-view-quad-size" min="3" max="24" step="1" value="8" title="Size of the quads (px of the drawing)" style="width: 60px;">
 
                                 <button id="prospect-view-reset" class="toolbar-btn" title="Reset the view (double-click)"><i class="bi bi-arrow-counterclockwise"></i></button>
@@ -1072,7 +1075,7 @@
                         <button id="prospect-redo" class="toolbar-btn" title="Redo (Ctrl+Shift+Z)" disabled><i class="bi bi-arrow-clockwise"></i></button>
                         <div class="toolbar-divider"></div>
                         <button id="prospect-dock-toggle" class="toolbar-btn" title="3D views of handles and lugs" style="display: none;"><i class="bi bi-box"></i></button>
-                        <button id="prospect-delete-btn" class="toolbar-btn" title="Delete the selected decoration (Del)" disabled><i class="bi bi-trash"></i></button>
+                        <button id="prospect-delete-btn" class="toolbar-btn" title="Delete the selected decoration or part (Del)" disabled><i class="bi bi-trash"></i></button>
                         <button id="prospect-finish-btn" class="toolbar-btn" title="Finish the polyline (Enter)" style="display: none;"><i class="bi bi-check-lg"></i></button>
                     </div>
                 </main>
@@ -1103,12 +1106,13 @@
                             <h4 class="prospect-preset-family">Handle section</h4>
                             <p class="prospect-status">Side view: the silhouette is shaded as a strap with rounded edges.</p>
                             <div id="prospect-surface-controls"></div>
+                            <button id="prospect-reset-surface" class="btn btn-secondary" style="width: 100%; margin-bottom: 6px;">Reset side edges</button>
                         </div>
                         <button id="prospect-reseed-btn" class="btn btn-secondary" style="width: 100%;">
                             <i class="bi bi-shuffle"></i> New dot pattern
                         </button>
                         <button id="prospect-reset-shading" class="btn btn-secondary" style="width: 100%; margin-top: 6px;">
-                            <i class="bi bi-arrow-counterclockwise"></i> Reset shading to defaults
+                            Reset shading
                         </button>
                     </div>
 
@@ -1118,7 +1122,7 @@
                             <label><input type="checkbox" id="prospect-bg-toggle" checked> Show the scan</label>
                         </div>
                         <div class="form-group">
-                            <label><input type="checkbox" id="prospect-show-all" checked> Show all the elements</label>
+                            <label><input type="checkbox" id="prospect-show-all" checked> Show other elements</label>
                         </div>
                         <div class="form-group">
                             <label>Opacity</label>
@@ -1772,8 +1776,9 @@
                     <div class="shortcut-row"><kbd>P</kbd> <span>Polyline (Enter / double-click to finish)</span></div>
                     <div class="shortcut-row"><kbd>F</kbd> <span>Freehand</span></div>
                     <div class="shortcut-row"><kbd>S</kbd> <span>Stamp (single mark)</span></div>
-                    <div class="shortcut-row"><kbd>Del</kbd> <span>Delete the selected decoration</span></div>
-                    <div class="shortcut-row"><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> <span>Undo / Redo</span></div>
+                    <div class="shortcut-row"><kbd>Right-click</kbd> <span>Finish the polyline</span></div>
+                    <div class="shortcut-row"><kbd>Del</kbd> <span>Delete the selected decoration or part</span></div>
+                    <div class="shortcut-row"><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> or <kbd>Ctrl</kbd> + <kbd>Y</kbd> <span>Undo / Redo</span></div>
                     <div class="shortcut-row"><kbd>Ctrl</kbd> + <kbd>S</kbd> <span>Save to Project</span></div>
                 </div>
             </div>

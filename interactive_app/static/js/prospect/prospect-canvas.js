@@ -26,7 +26,7 @@
 
     // Section of an applied part seen from the side (geometry: changes the luminance field)
     const SURFACE_SCHEMA = [
-        { key: 'bevel', label: 'Edge rounding', min: 0.05, max: 1, step: 0.05 },
+        { key: 'bevel', label: 'Side edge rounding', min: 0.05, max: 1, step: 0.05 },
         { key: 'relief', label: 'Edge steepness', min: 0.2, max: 2, step: 0.05 }
     ];
 
@@ -965,8 +965,17 @@
             const keep = { mode: this.model.shading.mode, seed: this.model.shading.seed };
             const fresh = M().defaultModel(this.prospect.id);
             this.model.shading = Object.assign(fresh.shading, keep);
-            this.model.surface = fresh.surface;
             this.rebuildAllDecorations();
+            this.recomputeShading();
+            this.pushHistory();
+            this.updateUI();
+            this.redraw();
+        }
+
+        // Edges of a side view back to their defaults (kept apart from the shading reset)
+        resetSurface() {
+            if (!this.model) return;
+            this.model.surface = M().defaultModel(this.prospect.id).surface;
             this.recomputeShading();
             this.pushHistory();
             this.updateUI();
@@ -1061,8 +1070,9 @@
             this.redraw();
         }
 
+        // Del and the trash button: the selected decoration, otherwise the selected handle or lug
         deleteSelected() {
-            if (!this.selected) return;
+            if (!this.selected) { if (this.selectedFront) this.deleteFront(this.selectedFrontId); return; }
             this.model.decorations = this.model.decorations.filter(d => d.id !== this.selectedId);
             this.decoPrims.delete(this.selectedId);
             this.selectedId = null;
@@ -1537,7 +1547,7 @@
                 this.redraw();
             });
             on('prospect-bg-toggle', 'change', e => { this.showBg = e.target.checked; this.redraw(); });
-            on('prospect-show-all', 'change', e => { this.showAll = e.target.checked; this.fitView(); });
+            on('prospect-show-all', 'change', e => { this.showAll = e.target.checked; this.redraw(); });
             on('prospect-bg-opacity', 'input', e => { this.bgOpacity = parseFloat(e.target.value); this.redraw(); });
             on('prospect-zoom-in', 'click', () => this.zoomAt(1.25, this.cssW / 2, this.cssH / 2));
             on('prospect-zoom-out', 'click', () => this.zoomAt(0.8, this.cssW / 2, this.cssH / 2));
@@ -1548,6 +1558,7 @@
             on('prospect-finish-btn', 'click', () => this.finishPolyline());
             on('prospect-reset-brush', 'click', () => this.resetBrush());
             on('prospect-reset-shading', 'click', () => this.resetShading());
+            on('prospect-reset-surface', 'click', () => this.resetSurface());
             on('prospect-save-btn', 'click', () => this.save());
         }
 
@@ -1833,9 +1844,12 @@
                 btn.classList.toggle('active', btn.dataset.prospectTool === this.tool);
             });
             const finish = document.getElementById('prospect-finish-btn');
-            if (finish) finish.style.display = this.tool === 'polyline' || this.tool === 'handle' ? '' : 'none';
+            if (finish) {
+                finish.style.display = this.tool === 'polyline' || this.tool === 'handle' ? '' : 'none';
+                finish.title = this.tool === 'handle' ? 'Close the outline (Enter)' : 'Finish the polyline (Enter)';
+            }
             const del = document.getElementById('prospect-delete-btn');
-            if (del) del.disabled = !this.selected;
+            if (del) del.disabled = !this.selected && !this.selectedFront;
             const save = document.getElementById('prospect-save-btn');
             if (save) save.disabled = !this.prospect;
             this.canvas.style.cursor = this.tool === 'pan' ? 'grab' : (this.tool === 'select' ? 'default' : 'crosshair');

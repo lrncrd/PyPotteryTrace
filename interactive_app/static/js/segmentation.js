@@ -126,7 +126,7 @@ class SegmentationManager {
                 body: JSON.stringify({ session_id: window.app.sessionId, outer: outer })
             });
             const data = await response.json();
-            if (!data.success) throw new Error(data.error || 'Lume detection failed');
+            if (!data.success) throw new Error(data.error || 'Opening detection failed');
 
             // The mask may have changed while the request was out
             if (this.isEditingPolygon || this.getOuterRing() !== outer) return;
@@ -137,14 +137,14 @@ class SegmentationManager {
             if (!silent || data.holes.length > 0) {
                 window.app.showNotification(
                     data.holes.length > 0
-                        ? `Lume found (${data.holes.length === 1 ? '1 opening' : data.holes.length + ' openings'}). Edit Mask to adjust it.`
-                        : 'No lume found. Try "Click it" inside the opening, or "Add oval".',
+                        ? `Found (${data.holes.length === 1 ? '1 opening' : data.holes.length + ' openings'}). Edit Mask to adjust it.`
+                        : 'No opening found. Try "Click it" inside the opening, or "Add oval".',
                     data.holes.length > 0 ? 'success' : 'info'
                 );
             }
         } catch (error) {
             console.error('Lume detection error:', error);
-            if (window.app) window.app.showNotification('Lume detection failed: ' + error.message, 'error');
+            if (window.app) window.app.showNotification('Opening detection failed: ' + error.message, 'error');
         }
     }
 
@@ -168,7 +168,7 @@ class SegmentationManager {
             this.refreshLumeUI();
             window.app.setMode('point');
             if (window.canvasManager) window.canvasManager.redraw();
-            window.app.showNotification('Lume added. Edit Mask to adjust it.', 'success');
+            window.app.showNotification('Opening added. Edit Mask to adjust it.', 'success');
         } catch (error) {
             window.app.showNotification(error.message, 'warning');
         }
