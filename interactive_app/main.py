@@ -460,6 +460,7 @@ def generate_svg_preview():
         
         epsilon = data.get('epsilon', 1.5)
         smoothing = data.get('smoothing_factor', 0.3)
+        merge_distance = float(data.get('merge_distance', 30))
         lines_threshold = data.get('lines_threshold', 100)
         include_background = data.get('include_background', False)
         
@@ -578,6 +579,7 @@ def generate_svg_preview():
                 
                 # Determine output format based on segment preference
                 should_vectorize = segment.get('should_vectorize', True)
+                mask_png_path = None
                 
                 if should_vectorize:
                     # For vectorization: create image with WHITE background (for better contour detection)
@@ -592,6 +594,11 @@ def generate_svg_preview():
                     
                     cv2.imwrite(str(png_path), full_img)
                     print(f"  ✓ Saved for vectorization: {png_filename} ({full_img.shape[1]}x{full_img.shape[0]}px)")
+                    
+                    # Prospect/profile outline extraction also needs the mask (closes gaps in the drawn border)
+                    if segment['category'] in ('Prospectus', 'Profile', 'Handle', 'Application'):
+                        mask_png_path = masks_dir / f"{i+1:02d}_{segment['category']}_{safe_name}_mask.png"
+                        cv2.imwrite(str(mask_png_path), mask_improved)
                 else:
                     # For PNG export: create image with TRANSPARENT background
                     full_img_rgba = cv2.cvtColor(img.copy(), cv2.COLOR_BGR2BGRA)
@@ -608,7 +615,8 @@ def generate_svg_preview():
                 mask_files.append({
                     'path': str(png_path),
                     'segment': segment,
-                    'index': i
+                    'index': i,
+                    'mask_path': str(mask_png_path) if mask_png_path else None
                 })
                 
             except Exception as e:
@@ -659,13 +667,14 @@ def generate_svg_preview():
                 height=height,
                 epsilon=epsilon,
                 smoothing_factor=smoothing,
-                debug_svg_dir=str(svg_debug_dir)
+                debug_svg_dir=str(svg_debug_dir),
+                holes=segment_lume(segment)
             )
-            
+
             # Add reference to the SVG file path for unified export
             safe_name = segment['name'].replace(' ', '_').replace('/', '_')
             element_vectors['svg_file'] = str(svg_debug_dir / f"{segment['category']}_{safe_name}.svg")
-            
+
             # Handle Profile category with rotation center (same logic as for SAM masks)
             if segment['category'] == 'Profile' and session.get('rotation_center'):
                 center_x = session['rotation_center']['x']
@@ -848,7 +857,9 @@ def generate_svg_preview():
                         epsilon=epsilon,
                         smoothing_factor=smoothing,
                         lines_threshold=lines_threshold,
-                        debug_svg_dir=str(svg_debug_dir)  # Save intermediate SVG for debugging
+                        debug_svg_dir=str(svg_debug_dir),  # Save intermediate SVG for debugging
+                        mask_path=mask_info.get('mask_path'),
+                        holes=segment_lume(segment)
                     )
                     
                     # Add reference to the SVG file path for unified export
@@ -1148,6 +1159,27 @@ def generate_svg_preview():
                     print(f"  → Keeping original Profile_Mirrored and Running_Element_Mirrored")
                     import traceback
                     traceback.print_exc()
+        
+        # A prospect wide enough to reach the mirrored profile takes it as its outer side
+        mirrored_profiles = []
+        for info in all_profile_infos:
+            mirrored = info['outer_contour'].astype(float)
+            mirrored[:, 1] = 2 * info['center_x'] - mirrored[:, 1]
+            mirrored_profiles.append(mirrored)
+        if mirrored_profiles and merge_distance > 0:
+            for elem in vectorized_elements:
+                if elem.get('category') == 'Prospectus' and vectorization_handler.merge_prospect_with_profiles(
+                        elem, mirrored_profiles, width, height, epsilon, smoothing, merge_distance):
+                    print(f"  ✓ Prospect '{elem.get('name')}' merged with mirrored profile")
+
+        # A part drawn against the wall (Handle, Application) takes the profile as its side on the wall: the two
+        # are adjacent, they do not cross (shortcut: fixed 8 px tolerance, tie it to the stroke width if it misses)
+        profiles = [info['outer_contour'].astype(float) for info in all_profile_infos]
+        if profiles:
+            for elem in vectorized_elements:
+                if elem.get('category') in ('Handle', 'Application') and vectorization_handler.merge_prospect_with_profiles(
+                        elem, profiles, width, height, epsilon, smoothing, tol=8.0, min_run=10):
+                    print(f"  ✓ {elem.get('category')} '{elem.get('name')}' set against the profile")
         
         # After processing all profiles, create diameter line ONLY for the topmost one
         if topmost_profile_info is not None:
@@ -1545,18 +1577,169 @@ def segment():
         
         # Convert mask to polygon for frontend display (NO improvement here!)
         contours = vectorization_handler.mask_to_contours(mask)
-        
+
         return jsonify({
             'success': True,
             'mask': mask.tolist(),  # For backend processing (original SAM2 mask)
             'contours': contours,  # For frontend display (original mask)
+            'holes': vectorization_handler.mask_holes(mask),  # Openings the mask leaves out (lume of a handle)
             'mask_id': len(sessions_data[session_id]['segments'])
         })
-        
+
     except ModelNotLoadedError:
         raise
     except Exception as e:
         return jsonify({'error': f'Segmentation failed: {str(e)}'}), 500
+
+
+def segment_lume(segment):
+    """Openings (lume) of a handle as set in the segmentation; None: look for them in the drawing."""
+    if segment.get('category') not in ('Handle', 'Application'):
+        return None
+    holes = segment.get('holes')
+    return holes if isinstance(holes, list) else None
+
+
+def outer_ring_mask(session, outer):
+    """Image and filled mask of the outline the person is working on (a ring of [x, y] vertices)."""
+    import cv2
+    img = cv2.imread(session['image_path'])
+    if img is None or not outer or len(outer) < 3:
+        return None, None
+    return img, vectorization_handler.polygon_to_mask(outer, img.shape[1], img.shape[0])
+
+
+@app.route('/api/detect_lume', methods=['POST'])
+def detect_lume():
+    """Find the opening (lume) of a handle inside its outline: holes of the mask, or paper closed all round by ink."""
+    data = request.json
+    session_id = data.get('session_id')
+
+    if session_id not in sessions_data:
+        return jsonify({'error': 'Session not found'}), 404
+
+    try:
+        img, mask = outer_ring_mask(sessions_data[session_id], data.get('outer'))
+        if img is None:
+            return jsonify({'error': 'No outline to look into'}), 400
+        return jsonify({'success': True, 'holes': vectorization_handler.detect_lume(img, mask)})
+    except Exception as e:
+        return jsonify({'error': f'Lume detection failed: {str(e)}'}), 500
+
+
+@app.route('/api/suggest_segments', methods=['POST'])
+def suggest_segments():
+    """Candidate segments found without SAM (the areas the lines close), each with a likely category."""
+    import cv2
+    import numpy as np
+    from archaeological_vectorizer import suggest_regions
+    data = request.json or {}
+    session_id = data.get('session_id')
+    if session_id not in sessions_data:
+        return jsonify({'error': 'Session not found'}), 404
+    try:
+        img = cv2.imread(sessions_data[session_id]['image_path'])
+        if img is None:
+            return jsonify({'error': 'Image not found'}), 404
+        h, w = img.shape[:2]
+        exclude = np.zeros((h, w), np.uint8)
+        for ring in data.get('exclude') or []:
+            if ring and len(ring) >= 3:
+                exclude |= (vectorization_handler.polygon_to_mask(ring, w, h) > 0).astype(np.uint8)
+        return jsonify({'success': True, 'candidates': suggest_regions(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), exclude)})
+    except Exception as e:
+        return jsonify({'error': f'Suggestion failed: {str(e)}'}), 500
+
+
+@app.route('/api/fracture_region', methods=['POST'])
+def fracture_region():
+    """The white area of a fracture: the paper around a click that the lines of the drawing close, inside the prospect."""
+    import cv2
+    from archaeological_vectorizer import fill_paper_region
+    data = request.json or {}
+    session_id = data.get('session_id')
+    if session_id not in sessions_data:
+        return jsonify({'error': 'Session not found'}), 404
+    try:
+        img, mask = outer_ring_mask(sessions_data[session_id], data.get('outline'))
+        if img is None:
+            return jsonify({'error': 'No prospect outline'}), 400
+        ring = fill_paper_region(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (float(data['x']), float(data['y'])), mask,
+                                 outline=data.get('outline'))
+        if ring is None:
+            return jsonify({'error': 'Click inside a white area closed by the lines of the drawing'}), 400
+        return jsonify({'success': True, 'ring': ring})
+    except Exception as e:
+        return jsonify({'error': f'Fracture detection failed: {str(e)}'}), 500
+
+
+@app.route('/api/fracture_regions', methods=['POST'])
+def fracture_regions_route():
+    """All the fractures of a prospect, found on the scan: white areas the lines close off along the outline."""
+    import cv2
+    from archaeological_vectorizer import fracture_regions
+    data = request.json or {}
+    session_id = data.get('session_id')
+    if session_id not in sessions_data:
+        return jsonify({'error': 'Session not found'}), 404
+    try:
+        img, mask = outer_ring_mask(sessions_data[session_id], data.get('outline'))
+        if img is None:
+            return jsonify({'error': 'No prospect outline'}), 400
+        return jsonify({'success': True, 'rings': fracture_regions(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), mask,
+                                                                   outline=data.get('outline'))})
+    except Exception as e:
+        return jsonify({'error': f'Fracture detection failed: {str(e)}'}), 500
+
+
+@app.route('/api/segment_lume', methods=['POST'])
+def segment_lume_from_point():
+    """Segment the opening (lume) of a handle from a click inside it, with SAM2, within the outline of the handle."""
+    import cv2
+    import numpy as np
+    from scipy import ndimage
+
+    data = request.json
+    session_id = data.get('session_id')
+
+    if session_id not in sessions_data:
+        return jsonify({'error': 'Session not found'}), 404
+
+    point = data.get('point')
+    try:
+        img, filled = outer_ring_mask(sessions_data[session_id], data.get('outer'))
+        if img is None or not point:
+            return jsonify({'error': 'Needs an outline and a point inside it'}), 400
+        inside = filled > 0
+        if not inside[int(point[1]), int(point[0])]:
+            return jsonify({'error': 'Click inside the outline of the handle'}), 400
+
+        # SAM2 proposes a part, a bigger part and the whole: the opening is the best one that stays inside the
+        # outline and is not the handle itself
+        masks, _ = require_sam2().segment_candidates([point], [1])
+        best = None
+        for m in masks:
+            m = m > 0
+            area = int((m & inside).sum())
+            if area >= 100 and area <= 0.6 * inside.sum() and (m & ~inside).sum() <= 0.25 * m.sum():
+                best = m & inside
+                break
+        if best is None:
+            return jsonify({'error': 'Could not tell the opening apart here: click closer to its middle, or add it by hand'}), 422
+
+        # Keep the piece under the click, without holes of its own
+        labels, _ = ndimage.label(best)
+        label = labels[int(point[1]), int(point[0])]
+        piece = ndimage.binary_fill_holes(labels == label if label else best)
+        contours, _ = cv2.findContours(piece.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        if not contours:
+            return jsonify({'error': 'Could not tell the opening apart here'}), 422
+        ring = vectorization_handler._simplify_ring(max(contours, key=cv2.contourArea)[:, 0, :])
+        return jsonify({'success': True, 'hole': ring})
+    except ModelNotLoadedError:
+        raise
+    except Exception as e:
+        return jsonify({'error': f'Lume segmentation failed: {str(e)}'}), 500
 
 
 @app.route('/api/add_segment', methods=['POST'])
@@ -1574,7 +1757,8 @@ def add_segment():
     name = data.get('name', f'Element {len(sessions_data[session_id]["segments"]) + 1}')
     should_vectorize = data.get('should_vectorize', True)  # Default to True for backward compatibility
     is_manual = data.get('is_manual', False)  # Manual masks don't use dilation
-    
+    holes = data.get('holes')  # Openings (lume) of a handle, rings of [x, y]; None: look for them in the drawing
+
     # Handle polygon/manual masks
     contours = None
     if isinstance(mask, dict) and mask.get('type') == 'polygon':
@@ -1593,6 +1777,7 @@ def add_segment():
         'name': name,
         'should_vectorize': should_vectorize,
         'is_manual': is_manual,  # Flag to skip dilation in vectorization
+        'holes': holes,
         'contours': contours,  # Store contours for polygon masks
         'created_at': datetime.now().isoformat()
     }
@@ -1640,6 +1825,7 @@ def sync_segments():
             'category': seg.get('category', 'Profile'),
             'mask': mask_data,  # Preserve mask data (including polygon vertices)
             'contours': seg.get('contours'),
+            'holes': seg.get('holes'),
             'should_vectorize': seg.get('should_vectorize', True),
             'is_manual': is_manual,  # Preserve manual mask flag
             'created_at': datetime.now().isoformat()
@@ -3073,6 +3259,7 @@ def save_project_annotations(project_id, image_name):
                     "name": segment.get('name', ''),
                     "should_vectorize": segment.get('should_vectorize', True),
                     "is_manual": segment.get('is_manual', False),
+                    "holes": segment.get('holes'),
                     "mask_type": segment.get('mask', {}).get('type') if isinstance(segment.get('mask'), dict) else None,
                     "mask_vertices": segment.get('mask', {}).get('vertices') if isinstance(segment.get('mask'), dict) and segment.get('mask', {}).get('type') == 'polygon' else None
                 }
@@ -3153,7 +3340,8 @@ def get_project_annotations(project_id, image_name):
                 'contours': contours,
                 'mask': mask_data,  # Include reconstructed mask data
                 'should_vectorize': attributes.get('should_vectorize', True),
-                'is_manual': is_manual  # Include manual flag
+                'is_manual': is_manual,  # Include manual flag
+                'holes': attributes.get('holes')
             })
         
         return jsonify({

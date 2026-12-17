@@ -12,6 +12,7 @@ class PyPotteryTraceApp {
         this.currentMode = 'point';
         this.epsilon = 1.5;
         this.smoothing = 0.3;
+        this.mergeDistance = 30;
         this.linesThreshold = 100;
 
         // New: Image folder navigation
@@ -115,6 +116,11 @@ class PyPotteryTraceApp {
         document.getElementById('epsilon-slider').addEventListener('input', (e) => {
             this.epsilon = parseFloat(e.target.value);
             document.getElementById('epsilon-value').textContent = this.epsilon.toFixed(1);
+        });
+
+        document.getElementById('merge-distance-slider').addEventListener('input', (e) => {
+            this.mergeDistance = parseInt(e.target.value, 10);
+            document.getElementById('merge-distance-value').textContent = this.mergeDistance;
         });
 
         document.getElementById('smoothing-slider').addEventListener('input', (e) => {
@@ -270,11 +276,13 @@ class PyPotteryTraceApp {
             polygonControls.style.display = mode === 'polygon' ? 'block' : 'none';
         }
 
-        // Clear previous mode data when switching modes
+        // Clear previous mode data when switching modes (picking the lume works on the mask as it is)
         if (window.segmentationManager) {
-            if (mode !== 'polygon') {
+            if (mode !== 'polygon' && mode !== 'lume') {
                 segmentationManager.clearPolygon();
             }
+            segmentationManager.refreshLumeUI();
+            segmentationManager.hideCategoryMenu();
         }
 
         // Update canvas cursor
@@ -286,6 +294,7 @@ class PyPotteryTraceApp {
     }
 
     async loadImageAtIndex(index) {
+        if (window.segmentationManager) segmentationManager.candidates = [];  // (they belong to the previous image)
         console.log('=== loadImageAtIndex called ===');
         console.log('Index:', index);
         console.log('Total images:', this.imageFiles.length);
@@ -467,6 +476,9 @@ class PyPotteryTraceApp {
         // Store preview contours before clearing
         const contoursToSave = segmentationManager.previewContours;
 
+        // The lume of a handle (null for the other categories)
+        const holesToSave = segmentationManager.lumeForSegment(category);
+
         // For manual masks, use the contours directly as the mask data
         let maskData = segmentationManager.currentMask;
         if (isManualMask && segmentationManager.currentMask.type === 'polygon') {
@@ -494,7 +506,8 @@ class PyPotteryTraceApp {
                     category: category,
                     name: name,
                     should_vectorize: shouldVectorize,
-                    is_manual: isManualMask  // Flag for manual masks - no dilation
+                    is_manual: isManualMask,  // Flag for manual masks - no dilation
+                    holes: holesToSave
                 })
             });
 
@@ -509,12 +522,13 @@ class PyPotteryTraceApp {
                     mask: maskData,  // Save mask data for persistence
                     contours: contoursToSave,  // Save contours for redrawing
                     should_vectorize: shouldVectorize,
-                    is_manual: isManualMask  // Store manual mask flag
+                    is_manual: isManualMask,  // Store manual mask flag
+                    holes: holesToSave
                 });
 
                 // Save the stored contours to canvas as a permanent mask
                 if (window.canvasManager) {
-                    window.canvasManager.addSavedMask(contoursToSave, category, name, data.segment_id);
+                    window.canvasManager.addSavedMask(contoursToSave, category, name, data.segment_id, holesToSave);
 
                     // Clear SVG overlay since we now have updated masks
                     window.canvasManager.clearSVG();
@@ -646,6 +660,9 @@ class PyPotteryTraceApp {
             const mask = window.canvasManager.savedMasks.find(m => m.segmentId === segmentId || m.id === segmentId);
             if (mask) {
                 mask.category = newCategory;
+                const colors = CanvasManager.categoryColors(newCategory);
+                mask.color = colors.stroke;
+                mask.fillColor = colors.fill;
             }
             window.canvasManager.redraw();
         }
@@ -698,8 +715,8 @@ class PyPotteryTraceApp {
     }
 
     getDefaultVectorization(category) {
-        // Profile, Application, and Running_Element are vectorized by default
-        return category === 'Profile' || category === 'Application' || category === 'Running_Element';
+        // Profile, Application, Running_Element and Prospectus are vectorized by default
+        return category === 'Profile' || category === 'Application' || category === 'Running_Element' || category === 'Prospectus';
     }
 
     async deleteSegment(segmentId) {
@@ -863,6 +880,7 @@ class PyPotteryTraceApp {
                     session_id: this.sessionId,
                     epsilon: this.epsilon,
                     smoothing_factor: this.smoothing,
+                    merge_distance: this.mergeDistance,
                     lines_threshold: this.linesThreshold !== undefined ? this.linesThreshold : 100,
                     include_background: false
                 })
@@ -1161,12 +1179,35 @@ class PyPotteryTraceApp {
 
                 // Load saved annotations from project if they exist
                 await this.loadAnnotationsFromProject(projectId, filename);
+                await this.loadSavedSVG(projectId, filename);
 
                 this.showNotification('Image loaded successfully', 'success');
             }
         } catch (error) {
             console.error('Error loading project image:', error);
             this.showNotification('Failed to load image: ' + error.message, 'error');
+        }
+    }
+
+    /**
+     * Reopen the SVG saved in the project for this image (edits, continuation lines, internal
+     * details, shading) in the SVG Editor. Does nothing if the image was never vectorized.
+     */
+    async loadSavedSVG(projectId, filename) {
+        if (!window.svgEditor) return;
+        const svgName = filename.replace(/\.[^.]+$/, '') + '_vectorized.svg';
+        const url = `/api/projects/${projectId}/images/${encodeURIComponent(svgName)}?folder=vectorized&t=${Date.now()}`;
+        try {
+            const probe = await fetch(url);
+            if (!probe.ok) return;
+            const editor = window.svgEditor;
+            editor.sessionId = this.sessionId;
+            editor.currentImageName = filename;
+            editor.currentProjectId = projectId;
+            document.getElementById('svg-editor-tab-btn').disabled = false;
+            await editor.loadSVG(url);
+        } catch (error) {
+            console.error('Could not reopen saved SVG:', error);
         }
     }
 
@@ -1285,7 +1326,8 @@ class PyPotteryTraceApp {
                                 seg.contours,
                                 seg.category,
                                 seg.name,
-                                seg.id
+                                seg.id,
+                                seg.holes
                             );
                         }
                     });
@@ -1455,7 +1497,8 @@ class PyPotteryTraceApp {
                 contours: seg.contours,
                 mask: seg.mask,  // Include mask data (contains polygon vertices for manual masks)
                 should_vectorize: seg.should_vectorize !== undefined ? seg.should_vectorize : this.getDefaultVectorization(seg.category),
-                is_manual: seg.is_manual || false  // Preserve manual mask flag
+                is_manual: seg.is_manual || false,  // Preserve manual mask flag
+                holes: seg.holes  // The lume of a handle (null: look for it in the drawing)
             }));
 
             // Send to backend to update session

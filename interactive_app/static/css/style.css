@@ -801,6 +801,20 @@ body {
     box-shadow: 0 1px 3px rgba(194, 65, 12, 0.08);
 }
 
+/* Lume (opening of a handle) */
+.lume-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.lume-buttons .btn.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
 .mode-btn.disabled-by-edit {
     opacity: 0.45 !important;
     cursor: not-allowed !important;
@@ -4056,12 +4070,18 @@ textarea {
 
 .icon-selector {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(6, minmax(0, 1fr)); /* plain 1fr grows to the PNG's own size */
     gap: 8px;
 }
 
 .icon-option {
     aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--bg-surface);
@@ -4419,6 +4439,23 @@ textarea {
     background: #ffe4e6;
 }
 
+/* Category menu next to a new segment (Segmentation) */
+.seg-category-menu {
+    min-width: 180px;
+}
+
+.seg-category-menu .svg-context-menu-item.active {
+    background: var(--primary-soft, #fff1e8);
+    color: var(--primary, #c2410c);
+}
+
+.seg-category-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex: none;
+}
+
 .svg-context-menu-divider {
     height: 1px;
     background: var(--border-light, #e8e3d8);
@@ -4646,4 +4683,188 @@ textarea {
     background: rgba(0, 0, 0, 0.08);
     color: #000000;
     transform: translateY(-1px);
+}
+/* ===== Prospect Canvas ===== */
+#prospect-canvas-container {
+    touch-action: none;
+}
+
+#prospect-canvas {
+    display: block;
+    touch-action: none;
+}
+
+.prospect-tools .mode-btn,
+.prospect-preset-btn {
+    min-height: 44px; /* finger/pen friendly */
+}
+
+.prospect-presets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.prospect-preset-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 4px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    color: var(--text-main);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.prospect-preset-btn i {
+    font-size: 1.15rem;
+    color: var(--text-dim);
+}
+
+.prospect-preset-btn:hover,
+.prospect-preset-btn.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
+.prospect-preset-btn.active i,
+.prospect-preset-btn:hover i {
+    color: var(--primary);
+}
+
+.prospect-subtitle {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-dim);
+    margin: 4px 0 8px;
+}
+
+.prospect-control {
+    margin-bottom: 8px;
+}
+
+.prospect-control label {
+    font-size: 0.8rem;
+}
+
+.prospect-value {
+    font-family: var(--font-mono, monospace);
+    color: var(--primary);
+}
+
+.prospect-status {
+    font-size: 0.8rem;
+    color: var(--text-dim);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+}
+
+#prospect-shading-modes.disabled {
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+/* Phases of the Prospect Canvas: only the active one's panels are shown */
+.prospect-phases { margin-top: 4px; }
+.prospect-phases .macos-segment.disabled { opacity: 0.45; cursor: not-allowed; }
+.prospect-tools .mode-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.prospect-save-status { font-size: 0.875rem; font-weight: 600; color: var(--text-secondary, #475569); margin: 0; }
+
+#prospect-reseed-btn {
+    margin-top: 4px;
+}
+
+.prospect-deco-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    min-height: 40px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-bottom: 4px;
+    font-size: 0.82rem;
+    cursor: pointer;
+}
+
+.prospect-deco-row:hover,
+.prospect-deco-row.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+}
+
+.prospect-preset-family {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin: 8px 0 4px;
+}
+
+.prospect-brush-preview {
+    display: block;
+    width: 100%;
+    height: 110px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-bottom: 10px;
+    /* stays in view at the top of the sidebar while the parameters scroll */
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    box-shadow: 0 8px 0 #ffffff;
+}
+
+.prospect-section {
+    border-top: 1px solid var(--border);
+    padding: 6px 0 2px;
+}
+
+.prospect-section > summary {
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-dim);
+    padding: 4px 0;
+    min-height: 32px;
+}
+
+/* Prospect Canvas: docked 3D views of handles and lugs */
+.prospect-dock {
+    display: flex;
+    gap: 6px;
+    height: 230px;
+    padding: 6px;
+    border-top: 1px solid var(--border, #e2e8f0);
+    background: var(--bg-secondary, #f8fafc);
+    flex: 0 0 auto;
+}
+.prospect-dock.expanded { height: 56vh; }
+.prospect-dock-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.prospect-dock-title {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    font-size: 0.75rem; font-weight: 600; color: var(--text-secondary, #475569);
+    min-height: 24px;
+}
+.prospect-dock-title > span:first-child { white-space: nowrap; }
+.prospect-dock-title select { font-size: 0.7rem; margin-left: auto; width: auto; }
+.prospect-dock-ctl { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.prospect-dock-label { font-size: 0.68rem; font-weight: 400; color: var(--text-dim, #64748b); white-space: nowrap; }
+.prospect-dock-view canvas {
+    flex: 1; width: 100%; min-height: 0;
+    background: #ffffff; border: 1px solid var(--border, #e2e8f0); border-radius: 6px;
+    touch-action: none;
 }
