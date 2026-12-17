@@ -38,6 +38,7 @@ class SegmentationManager {
         this.setupPolygonEditControls();
         this.setupUndoButton();
         this.setupLumeControls();
+        this.setupSuggestions();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -111,6 +112,172 @@ class SegmentationManager {
         if (this.lumeWanted() && this.previewHoles.length === 0) {
             this.detectLume(true);
         }
+        this.showCategoryMenu();
+    }
+
+    // ------------------------------------------------------------------
+    // Category menu: next to the new segment, one click gives it its category and adds it
+    // ------------------------------------------------------------------
+
+    showCategoryMenu() {
+        this.hideCategoryMenu();
+        const ring = this.getOuterRing();
+        const select = document.getElementById('category-select');
+        const cm = window.canvasManager;
+        if (!ring || !ring.length || !select || !cm || this.isEditingPolygon) return;
+        const xs = ring.map(p => p[0]), ys = ring.map(p => p[1]);
+        const rect = cm.canvas.getBoundingClientRect();
+        const corner = cm.imageToCanvas(Math.max(...xs), Math.min(...ys));
+        const menu = document.createElement('div');
+        menu.className = 'svg-context-menu seg-category-menu';
+        menu.innerHTML = '<div class="svg-context-menu-header">Category</div>' + [...select.options].map(o => `
+            <button class="svg-context-menu-item${o.value === select.value ? ' active' : ''}" data-category="${o.value}">
+                <span class="menu-left"><span class="seg-category-dot" style="background: ${CanvasManager.categoryColors(o.value).stroke}"></span><span>${o.textContent.trim()}</span></span>
+                ${o.value === 'Handle' ? '<span class="menu-badge">opening</span>' : ''}
+            </button>`).join('');
+        document.body.appendChild(menu);
+        // to the right of the segment, kept inside the window
+        const x = rect.left + corner.x * rect.width / cm.canvas.width + 12;
+        const y = rect.top + corner.y * rect.height / cm.canvas.height;
+        menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+        menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+        menu.addEventListener('mousedown', e => e.stopPropagation());
+        menu.addEventListener('click', e => {
+            const btn = e.target.closest('[data-category]');
+            if (btn) this.pickCategory(btn.dataset.category);
+        });
+        this.categoryMenu = menu;
+    }
+
+    hideCategoryMenu() {
+        if (this.categoryMenu) this.categoryMenu.remove();
+        this.categoryMenu = null;
+    }
+
+    // A handle is not added at once: its opening is checked first, then Add Segment
+    async pickCategory(category) {
+        this.hideCategoryMenu();
+        const select = document.getElementById('category-select');
+        select.value = category;
+        select.dispatchEvent(new Event('change'));
+        if (category === 'Handle') {
+            if (window.app) window.app.showNotification('Check the opening of the handle, then Add Segment', 'info');
+            return;
+        }
+        if (window.app) await window.app.addCurrentSegment();
+    }
+
+    // ------------------------------------------------------------------
+    // Suggestions: the shapes the lines of the drawing close, found without SAM
+    // ------------------------------------------------------------------
+
+    setupSuggestions() {
+        this.candidates = [];
+        const btn = document.getElementById('suggest-segments-btn');
+        if (btn) btn.addEventListener('click', () => this.candidates.length ? this.clearCandidates() : this.suggestSegments());
+        // the menu closes on any click outside it, on Esc and when the view moves
+        document.addEventListener('mousedown', () => this.hideCategoryMenu());
+        document.addEventListener('keydown', e => {
+            if (e.key !== 'Escape') return;
+            if (this.categoryMenu) this.hideCategoryMenu();
+            else if (this.candidates.length) this.clearCandidates();
+        });
+        const canvas = document.getElementById('main-canvas');
+        if (canvas) canvas.addEventListener('wheel', () => this.hideCategoryMenu(), { passive: true });
+    }
+
+    async suggestSegments() {
+        if (!window.app || !window.app.sessionId) return;
+        const btn = document.getElementById('suggest-segments-btn');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/suggest_segments', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: window.app.sessionId, exclude: window.app.segments.flatMap(s => s.contours || []) })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || res.statusText);
+            this.candidates = data.candidates || [];
+            window.app.showNotification(this.candidates.length
+                ? `${this.candidates.length} shape${this.candidates.length > 1 ? 's' : ''} found: click one to use it (Esc hides them)`
+                : 'No new closed shapes found', this.candidates.length ? 'info' : 'warning');
+        } catch (e) {
+            window.app.showNotification('Suggestion failed: ' + e.message, 'error');
+        } finally {
+            if (btn) btn.disabled = false;
+            this.updateSuggestButton();
+            if (window.canvasManager) window.canvasManager.redraw();
+        }
+    }
+
+    clearCandidates() {
+        this.candidates = [];
+        this.updateSuggestButton();
+        if (window.canvasManager) window.canvasManager.redraw();
+    }
+
+    updateSuggestButton() {
+        const btn = document.getElementById('suggest-segments-btn');
+        if (btn) btn.innerHTML = this.candidates.length ? '<i class="bi bi-eye-slash"></i> Hide suggestions' : '<i class="bi bi-magic"></i> Suggest segments';
+    }
+
+    // The smallest suggested shape under the point
+    candidateAt(x, y) {
+        const inside = ring => {
+            let c = false;
+            for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                const [xi, yi] = ring[i], [xj, yj] = ring[j];
+                if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+            }
+            return c;
+        };
+        const hits = this.candidates.filter(c => inside(c.contour));
+        return hits.sort((a, b) => Math.abs(this.calculatePolygonArea(a.contour)) - Math.abs(this.calculatePolygonArea(b.contour)))[0] || null;
+    }
+
+    // A suggested shape becomes the preview, as a closed polygon does, with its category chosen
+    useCandidate(c) {
+        window.app.clearPreview();
+        this.candidates = this.candidates.filter(x => x !== c);
+        this.updateSuggestButton();
+        const ring = c.contour.map(p => [p[0], p[1]]);
+        this.previewContours = [ring];
+        this.currentMask = { type: 'polygon', vertices: ring, isManual: true };
+        this.isManualMask = true;  // (no dilation: the outline is already on the line)
+        const select = document.getElementById('category-select');
+        if (select) select.value = c.category;
+        this.onNewMask(c.holes);
+        if (select) select.dispatchEvent(new Event('change'));  // (name and opening controls)
+        document.getElementById('add-segment-btn').disabled = false;
+        document.getElementById('clear-preview-btn').disabled = false;
+        window.canvasManager.redraw();
+    }
+
+    drawCandidates(cm) {
+        const ctx = cm.ctx;
+        ctx.save();
+        ctx.translate(cm.offsetX, cm.offsetY);
+        ctx.scale(cm.scale, cm.scale);
+        ctx.lineWidth = 2 / cm.scale;
+        ctx.setLineDash([8 / cm.scale, 5 / cm.scale]);
+        ctx.font = `${13 / cm.scale}px sans-serif`;
+        for (const c of this.candidates) {
+            const color = CanvasManager.categoryColors(c.category).stroke;
+            ctx.strokeStyle = color;
+            ctx.beginPath();
+            c.contour.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+            ctx.closePath();
+            ctx.stroke();
+            const top = c.contour.reduce((a, p) => (p[1] < a[1] ? p : a));
+            const label = c.category === 'Prospectus' ? 'Prospect?' : `${c.category.replace('_', ' ')}?`;
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+            const w = ctx.measureText(label).width;
+            ctx.fillRect(top[0] - 2 / cm.scale, top[1] - 18 / cm.scale, w + 4 / cm.scale, 16 / cm.scale);
+            ctx.fillStyle = color;
+            ctx.fillText(label, top[0], top[1] - 5 / cm.scale);
+        }
+        ctx.restore();
     }
 
     async detectLume(silent = false) {
@@ -959,6 +1126,13 @@ class SegmentationManager {
             const coords = window.canvasManager.getImageCoordinates(e);
             console.log('Coordinates:', coords, 'Mode:', window.app.currentMode);
             
+            // A click on a suggested shape uses it (not while a polygon is being drawn)
+            const mode = window.app.currentMode;
+            if (this.candidates.length && (mode === 'point' || (mode === 'polygon' && !this.polygonVertices.length))) {
+                const candidate = this.candidateAt(coords.x, coords.y);
+                if (candidate) { this.useCandidate(candidate); return; }
+            }
+
             switch(window.app.currentMode) {
                 case 'point':
                     console.log('Adding point at', coords);
@@ -1532,6 +1706,7 @@ class SegmentationManager {
     }
     
     clearCurrentSegment() {
+        this.hideCategoryMenu();
         this.points = [];
         this.labels = [];
         this.boxStart = null;

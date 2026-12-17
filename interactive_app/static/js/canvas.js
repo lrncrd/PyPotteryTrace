@@ -233,6 +233,11 @@ class CanvasManager {
             });
         }
 
+        // Shapes suggested without SAM, waiting for a click
+        if (window.segmentationManager && segmentationManager.candidates.length) {
+            segmentationManager.drawCandidates(this);
+        }
+
         // Draw rotation center if set
         if (this.rotationCenter) {
             this.drawRotationCenterMarker(this.rotationCenter.x, this.rotationCenter.y, false);
@@ -309,20 +314,24 @@ class CanvasManager {
         this.ctx.restore();
     }
 
-    // Add a mask to the saved masks list (called when a segment is added)
-    addSavedMask(contours, category, name, segmentId, holes = []) {
-        // Generate a color based on category
-        const categoryColors = {
+    // Outline and fill of the segments of a category on the canvas
+    static categoryColors(category) {
+        const colors = {
             'Profile': { stroke: '#ff6b6b', fill: 'rgba(255, 107, 107, 0.15)' },
             'Application': { stroke: '#ffa500', fill: 'rgba(255, 165, 0, 0.15)' },
             'Handle': { stroke: '#dda0dd', fill: 'rgba(221, 160, 221, 0.15)' },
             'Prospectus': { stroke: '#4ecdc4', fill: 'rgba(78, 205, 196, 0.15)' },
             'Decoration': { stroke: '#ffe66d', fill: 'rgba(255, 230, 109, 0.15)' },
+            'Running_Element': { stroke: '#60a5fa', fill: 'rgba(96, 165, 250, 0.15)' },
             'Section': { stroke: '#a8dadc', fill: 'rgba(168, 218, 220, 0.15)' },
             'Detail': { stroke: '#f1a7fe', fill: 'rgba(241, 167, 254, 0.15)' }
         };
+        return colors[category] || { stroke: '#00ff00', fill: 'rgba(0, 255, 0, 0.15)' };
+    }
 
-        const colors = categoryColors[category] || { stroke: '#00ff00', fill: 'rgba(0, 255, 0, 0.15)' };
+    // Add a mask to the saved masks list (called when a segment is added)
+    addSavedMask(contours, category, name, segmentId, holes = []) {
+        const colors = CanvasManager.categoryColors(category);
 
         const maskData = {
             contours: contours,

@@ -1269,7 +1269,11 @@ def extract_prospect_outline(img_gray: np.ndarray,
                 continue
             ring, _ = cv2.findContours(region.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
             hull = cv2.contourArea(cv2.convexHull(max(ring, key=cv2.contourArea)))
-            if region.sum() > 0.85 * hull and region.sum() < 0.5 * silhouette.sum():  # ponytail: threshold tuned on one handle
+            # (an opening has the body of the part all round it; paper closed by a single stroke, like the inside of
+            # a boss drawn as a ring against the wall, is the part itself)
+            ring_of_body = cv2.dilate(region.astype(np.uint8), disk(int(np.ceil(2 * w)))).astype(bool)
+            within = (ring_of_body & silhouette).sum() / ring_of_body.sum()
+            if region.sum() > 0.85 * hull and region.sum() < 0.5 * silhouette.sum() and within > 0.95:  # ponytail: thresholds tuned on one handle
                 ring, _ = cv2.findContours(cv2.dilate(region.astype(np.uint8), half), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
                 if ring:
                     r = max(ring, key=cv2.contourArea)
@@ -1277,12 +1281,224 @@ def extract_prospect_outline(img_gray: np.ndarray,
     return np.array([[p[0][1], p[0][0]] for p in c], dtype=float), w
 
 
-def merge_outline_with_profile(outline: np.ndarray, profile: np.ndarray, tol: float = 10.0) -> Optional[np.ndarray]:
+def ring_along_outline(contour: np.ndarray, outline: Optional[np.ndarray], tol: float) -> np.ndarray:
+    """
+    A dense ring (N, 2) of a white area, simplified, with the stretches that run within `tol` of the closed
+    `outline` replaced by the outline itself: the area then has the same border as the prospect there (in an
+    even-odd clip nothing is left between the two).
+    """
+    from scipy.spatial import cKDTree
+
+    def simplify(c, closed):
+        return cv2.approxPolyDP(c.reshape(-1, 1, 2).astype(np.float32), 1.0, closed).reshape(-1, 2)
+
+    if outline is None or len(outline) < 3:
+        return simplify(contour, True)
+    outline = np.asarray(outline, float)
+    # every px along its sides (points on the sides: the border stays the same)
+    steps = np.diff(np.vstack([outline, outline[:1]]), axis=0)
+    outline = np.vstack([a + d * np.arange(k)[:, None] / k
+                         for a, d, k in zip(outline, steps, np.maximum(1, np.ceil(np.hypot(*steps.T))).astype(int))])
+    d, idx = cKDTree(outline).query(contour)
+    near = d < tol
+    if not near.any() or near.all():
+        return simplify(contour, True)
+    shift = int(np.argmin(near))  # start on a far point
+    c, near, idx = np.roll(contour, -shift, axis=0), np.roll(near, -shift), np.roll(idx, -shift)
+    m, pieces, i = len(outline), [], 0
+    while i < len(c):
+        j = i
+        while j < len(c) and near[j] == near[i]:
+            j += 1
+        run = c[i:j]
+        if near[i] and j - i >= 3:
+            # the outline from the start of the run to its end, the way round that runs along it
+            ia, ib = idx[i], idx[j - 1]
+            fwd = outline[(ia + np.arange((ib - ia) % m + 1)) % m]
+            bwd = outline[(ia - np.arange((ia - ib) % m + 1)) % m]
+            t = cKDTree(run)
+            pieces.append(fwd if t.query(fwd)[0].mean() <= t.query(bwd)[0].mean() else bwd)
+        else:
+            pieces.append(simplify(run, False) if len(run) >= 2 else run)
+        i = j
+    return np.vstack(pieces)
+
+
+def fill_paper_region(img_gray: np.ndarray, seed: Tuple[float, float], mask: np.ndarray,
+                      lines_threshold: int = 100, max_share: float = 0.6,
+                      outline: Optional[np.ndarray] = None) -> Optional[List[List[float]]]:
+    """
+    The area of paper around `seed` (x, y) that the drawn lines close, inside `mask` (the prospect): a fracture
+    of a sherd is left white in the drawing, bounded by its break line.
+
+    Small gaps in the lines are bridged (a stroke width or so). Returns a ring of [x, y] vertices on the inner
+    edge of the lines, or None when the seed is on ink, outside the mask, or the area runs into more than
+    `max_share` of the mask (the lines do not close it). With `outline` (the prospect ring, [x, y]) the area takes
+    its border where it runs along it.
+    """
+    m = mask > 0
+    x, y = int(round(seed[0])), int(round(seed[1]))
+    if not (0 <= y < m.shape[0] and 0 <= x < m.shape[1]) or not m[y, x]:
+        return None
+    ink = cv2.bitwise_not(cv2.GaussianBlur(img_gray, (3, 3), 0)) > lines_threshold
+    w = estimate_stroke_width(ink)
+    r = int(np.ceil(w))
+    grown = cv2.dilate(ink.astype(np.uint8), disk(r)).astype(bool)
+    paper = (m & ~grown).astype(np.uint8)
+    if not paper[y, x]:
+        return None
+    _, lab = cv2.connectedComponents(paper, connectivity=4)
+    region = lab == lab[y, x]
+    if region.sum() > max_share * m.sum():
+        return None
+    # back to the edge of the lines
+    region = cv2.dilate(region.astype(np.uint8), disk(r)).astype(bool) & m & ~ink
+    contours, _ = cv2.findContours(region.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return None
+    # shortcut: the area stops at the inner edge of the outline stroke, about half a stroke from it (more where the stroke is thicker); tol is tuned on one drawing
+    ring = ring_along_outline(max(contours, key=cv2.contourArea).reshape(-1, 2), outline, 2 * w + 1)
+    return ring.astype(float).tolist() if len(ring) >= 3 else None
+
+
+def fracture_regions(img_gray: np.ndarray, mask: np.ndarray, lines_threshold: int = 100,
+                     max_dots: float = 15.0, min_contact: float = 0.3,
+                     outline: Optional[np.ndarray] = None) -> List[List[List[float]]]:
+    """
+    The fractures of a prospect found by themselves: the areas of paper inside `mask` (the prospect) that the
+    lines close off from the rest, left white (no stipple) and lying along the outline (a break runs from edge
+    to edge). The largest area is the surface of the vessel and is never one.
+
+    shortcut: rules tuned on four drawings (bands and cordons are not fractures because they are stippled or
+    do not lie along the outline); the user removes or adds the rest by hand. Revisit with more drawings.
+    `max_dots`: stipple dots per 10,000 px above which an area is shaded surface; `min_contact`: share of its
+    border that must run along the outline. Returns rings of [x, y] on the inner edge of the lines; with
+    `outline` (the prospect ring, [x, y]) they take its border where they run along it.
+    """
+    m = mask > 0
+    if not m.any():
+        return []
+    ink = cv2.bitwise_not(cv2.GaussianBlur(img_gray, (3, 3), 0)) > lines_threshold
+    w = estimate_stroke_width(ink)
+    r = int(np.ceil(w))
+    # stipple dots and small marks do not close anything, but tell a shaded area from a white one
+    n, lab, st, cen = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+    small = st[:, cv2.CC_STAT_AREA] < (2 * w) ** 2
+    small[0] = False
+    lines = ink & ~small[lab]
+    dots = np.zeros(ink.shape, bool)
+    c = np.round(cen[small]).astype(int)
+    dots[c[:, 1], c[:, 0]] = True
+    paper = (m & ~cv2.dilate(lines.astype(np.uint8), disk(r)).astype(bool)).astype(np.uint8)
+    border = cv2.dilate((~m).astype(np.uint8), np.ones((int(6 * w), int(6 * w)), np.uint8)).astype(bool)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(paper, connectivity=4)
+    if n <= 2:
+        return []
+    areas = st[1:, cv2.CC_STAT_AREA]
+    surface = int(np.argmax(areas)) + 1
+    min_area = max((8 * w) ** 2, 0.003 * m.sum())
+    rings = []
+    for i in range(1, n):
+        a = st[i, cv2.CC_STAT_AREA]
+        if i == surface or a < min_area:
+            continue
+        region = lab == i
+        edge = region & ~cv2.erode(region.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        if (dots & region).sum() / a * 1e4 > max_dots or (edge & border).sum() < min_contact * edge.sum():
+            continue
+        grown = cv2.dilate(region.astype(np.uint8), disk(r)).astype(bool) & m & ~lines
+        contours, _ = cv2.findContours(grown.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        ring = ring_along_outline(max(contours, key=cv2.contourArea).reshape(-1, 2), outline, 2 * w + 1)
+        if len(ring) >= 3:
+            rings.append(ring.astype(float).tolist())
+    return rings
+
+
+def suggest_regions(img_gray: np.ndarray, exclude: Optional[np.ndarray] = None, lines_threshold: int = 100,
+                    max_regions: int = 12) -> List[Dict[str, Any]]:
+    """
+    Candidate segments of a drawing, found without SAM and always the same for the same image: the areas the
+    drawn lines close (with their border line), and solid black areas. Each gets a likely category:
+
+      a large opening inside it            -> Handle (the opening goes in `holes`)
+      upright and thin                     -> Profile (a section, drawn as an outline or filled in black)
+      the others, joined where they touch  -> Prospectus for the largest group (a prospect divided by its
+                                              bands), Decoration for the rest
+
+    shortcut: rules tuned on synthetic shapes and a few drawings, revisit them with more drawings.
+    `exclude`: mask of what is already segmented; regions more than half inside it are skipped.
+    Returns [{contour: [[x, y], ...], holes: [[[x, y], ...]], category}], largest first.
+    """
+    ink = cv2.bitwise_not(cv2.GaussianBlur(img_gray, (3, 3), 0)) > lines_threshold
+    w = estimate_stroke_width(ink)
+    r = int(np.ceil(w))
+    min_area = max((8 * w) ** 2, 0.001 * ink.size)
+    # stipple dots and small marks do not close anything
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+    lines = np.isin(lab, np.flatnonzero(st[:, cv2.CC_STAT_AREA] >= (2 * w) ** 2)) & ink
+    closed = cv2.morphologyEx(lines.astype(np.uint8), cv2.MORPH_CLOSE, disk(max(2, r // 2))).astype(bool)
+    # paper closed all round by the lines
+    paper = ndimage.binary_fill_holes(closed) & ~closed
+    solid = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN, disk(2 * r)).astype(bool)  # (lines are thinner)
+
+    def outline(m):
+        contours, _ = cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        return cv2.approxPolyDP(max(contours, key=cv2.contourArea), 1.0, True).reshape(-1, 2).tolist()
+
+    def upright_and_thin(m):
+        ys, xs = np.nonzero(m)
+        h, w_ = np.ptp(ys) + 1, np.ptp(xs) + 1
+        thickness = 2 * cv2.distanceTransform(m.astype(np.uint8), cv2.DIST_L2, 3).max()
+        return h >= 2 * w_ or (h >= w_ and thickness < 0.2 * h)
+
+    found, upright, rest = [], [], []
+    for source, is_solid in ((paper, False), (solid, True)):
+        n, lab, st, _ = cv2.connectedComponentsWithStats(source.astype(np.uint8), connectivity=4)
+        for i in range(1, n):
+            if st[i, cv2.CC_STAT_AREA] < min_area:
+                continue
+            region = lab == i
+            if exclude is not None and (region & (exclude > 0)).sum() > 0.5 * region.sum():
+                continue
+            filled = ndimage.binary_fill_holes(region)
+            # with its border line, as a segmentation has it
+            grown = cv2.dilate(filled.astype(np.uint8), disk(r + 1)).astype(bool)
+            opening = (filled & ~region).astype(np.uint8)
+            if not is_solid and opening.sum() >= 0.1 * filled.sum():
+                hc, _ = cv2.findContours(opening, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+                holes = [cv2.approxPolyDP(c, 1.0, True).reshape(-1, 2).tolist() for c in hc if cv2.contourArea(c) >= 0.1 * filled.sum()]
+                found.append({'contour': outline(grown), 'holes': holes, 'area': float(filled.sum()), 'category': 'Handle'})
+            elif upright_and_thin(filled):
+                upright.append((grown, float(filled.sum())))
+            else:
+                rest.append(grown)
+    # an upright strip that touches the other areas is part of them (the fracture along a prospect)
+    union = np.any(rest, axis=0) if rest else None
+    for grown, area in upright:
+        if union is not None and (grown & union).any():
+            rest.append(grown)
+        else:
+            found.append({'contour': outline(grown), 'holes': [], 'area': area, 'category': 'Profile'})
+    # The areas a prospect is divided into by its bands and grooves touch across a line: one element
+    if rest:
+        n, lab = cv2.connectedComponents(np.any(rest, axis=0).astype(np.uint8), connectivity=8)
+        groups = sorted((ndimage.binary_fill_holes(lab == i) for i in range(1, n)), key=lambda m: -m.sum())
+        for k, m in enumerate(groups):
+            found.append({'contour': outline(m), 'holes': [], 'area': float(m.sum()), 'category': 'Prospectus' if k == 0 else 'Decoration'})
+    found.sort(key=lambda c: -c['area'])
+    return [{'contour': c['contour'], 'holes': c['holes'], 'category': c['category']} for c in found[:max_regions]]
+
+
+def merge_outline_with_profile(outline: np.ndarray, profile: np.ndarray, tol: float = 10.0,
+                               min_run: Optional[int] = None) -> Optional[np.ndarray]:
     """
     Replace the stretch of a closed outline that runs along a profile with the profile itself.
 
     Used when the prospect is so wide that it reaches the mirrored profile: the mirrored profile
-    becomes its outer side. Both arrays are (N, 2) of (y, x); outline is a ring without repeated end.
+    becomes its outer side; and for a part drawn against the wall (Handle, Application), whose side
+    on the wall becomes the profile, so the two are adjacent and do not cross.
+    Both arrays are (N, 2) of (y, x); outline is a ring without repeated end. min_run: shortest
+    stretch along the profile that counts, in outline points (default: a tenth of the profile).
 
     Returns:
         The merged ring, or None if the outline does not follow the profile.
@@ -1304,7 +1520,7 @@ def merge_outline_with_profile(outline: np.ndarray, profile: np.ndarray, tol: fl
                 best = (start, i)
             start = None
     a, b = best[0], best[1] - 1
-    if b - a + 1 < max(20, 0.1 * len(profile)):
+    if b - a + 1 < (max(20, 0.1 * len(profile)) if min_run is None else min_run):
         return None
     ring = np.roll(outline, -shift, axis=0)
     tree = cKDTree(profile)

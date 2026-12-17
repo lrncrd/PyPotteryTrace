@@ -1171,6 +1171,15 @@ def generate_svg_preview():
                 if elem.get('category') == 'Prospectus' and vectorization_handler.merge_prospect_with_profiles(
                         elem, mirrored_profiles, width, height, epsilon, smoothing, merge_distance):
                     print(f"  ✓ Prospect '{elem.get('name')}' merged with mirrored profile")
+
+        # A part drawn against the wall (Handle, Application) takes the profile as its side on the wall: the two
+        # are adjacent, they do not cross (shortcut: fixed 8 px tolerance, tie it to the stroke width if it misses)
+        profiles = [info['outer_contour'].astype(float) for info in all_profile_infos]
+        if profiles:
+            for elem in vectorized_elements:
+                if elem.get('category') in ('Handle', 'Application') and vectorization_handler.merge_prospect_with_profiles(
+                        elem, profiles, width, height, epsilon, smoothing, tol=8.0, min_run=10):
+                    print(f"  ✓ {elem.get('category')} '{elem.get('name')}' set against the profile")
         
         # After processing all profiles, create diameter line ONLY for the topmost one
         if topmost_profile_info is not None:
@@ -1616,6 +1625,71 @@ def detect_lume():
         return jsonify({'success': True, 'holes': vectorization_handler.detect_lume(img, mask)})
     except Exception as e:
         return jsonify({'error': f'Lume detection failed: {str(e)}'}), 500
+
+
+@app.route('/api/suggest_segments', methods=['POST'])
+def suggest_segments():
+    """Candidate segments found without SAM (the areas the lines close), each with a likely category."""
+    import cv2
+    import numpy as np
+    from archaeological_vectorizer import suggest_regions
+    data = request.json or {}
+    session_id = data.get('session_id')
+    if session_id not in sessions_data:
+        return jsonify({'error': 'Session not found'}), 404
+    try:
+        img = cv2.imread(sessions_data[session_id]['image_path'])
+        if img is None:
+            return jsonify({'error': 'Image not found'}), 404
+        h, w = img.shape[:2]
+        exclude = np.zeros((h, w), np.uint8)
+        for ring in data.get('exclude') or []:
+            if ring and len(ring) >= 3:
+                exclude |= (vectorization_handler.polygon_to_mask(ring, w, h) > 0).astype(np.uint8)
+        return jsonify({'success': True, 'candidates': suggest_regions(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), exclude)})
+    except Exception as e:
+        return jsonify({'error': f'Suggestion failed: {str(e)}'}), 500
+
+
+@app.route('/api/fracture_region', methods=['POST'])
+def fracture_region():
+    """The white area of a fracture: the paper around a click that the lines of the drawing close, inside the prospect."""
+    import cv2
+    from archaeological_vectorizer import fill_paper_region
+    data = request.json or {}
+    session_id = data.get('session_id')
+    if session_id not in sessions_data:
+        return jsonify({'error': 'Session not found'}), 404
+    try:
+        img, mask = outer_ring_mask(sessions_data[session_id], data.get('outline'))
+        if img is None:
+            return jsonify({'error': 'No prospect outline'}), 400
+        ring = fill_paper_region(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (float(data['x']), float(data['y'])), mask,
+                                 outline=data.get('outline'))
+        if ring is None:
+            return jsonify({'error': 'Click inside a white area closed by the lines of the drawing'}), 400
+        return jsonify({'success': True, 'ring': ring})
+    except Exception as e:
+        return jsonify({'error': f'Fracture detection failed: {str(e)}'}), 500
+
+
+@app.route('/api/fracture_regions', methods=['POST'])
+def fracture_regions_route():
+    """All the fractures of a prospect, found on the scan: white areas the lines close off along the outline."""
+    import cv2
+    from archaeological_vectorizer import fracture_regions
+    data = request.json or {}
+    session_id = data.get('session_id')
+    if session_id not in sessions_data:
+        return jsonify({'error': 'Session not found'}), 404
+    try:
+        img, mask = outer_ring_mask(sessions_data[session_id], data.get('outline'))
+        if img is None:
+            return jsonify({'error': 'No prospect outline'}), 400
+        return jsonify({'success': True, 'rings': fracture_regions(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), mask,
+                                                                   outline=data.get('outline'))})
+    except Exception as e:
+        return jsonify({'error': f'Fracture detection failed: {str(e)}'}), 500
 
 
 @app.route('/api/segment_lume', methods=['POST'])

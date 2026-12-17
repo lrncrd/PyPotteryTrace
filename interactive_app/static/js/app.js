@@ -282,6 +282,7 @@ class PyPotteryTraceApp {
                 segmentationManager.clearPolygon();
             }
             segmentationManager.refreshLumeUI();
+            segmentationManager.hideCategoryMenu();
         }
 
         // Update canvas cursor
@@ -293,6 +294,7 @@ class PyPotteryTraceApp {
     }
 
     async loadImageAtIndex(index) {
+        if (window.segmentationManager) segmentationManager.candidates = [];  // (they belong to the previous image)
         console.log('=== loadImageAtIndex called ===');
         console.log('Index:', index);
         console.log('Total images:', this.imageFiles.length);
@@ -658,6 +660,9 @@ class PyPotteryTraceApp {
             const mask = window.canvasManager.savedMasks.find(m => m.segmentId === segmentId || m.id === segmentId);
             if (mask) {
                 mask.category = newCategory;
+                const colors = CanvasManager.categoryColors(newCategory);
+                mask.color = colors.stroke;
+                mask.fillColor = colors.fill;
             }
             window.canvasManager.redraw();
         }

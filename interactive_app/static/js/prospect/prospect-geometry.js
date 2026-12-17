@@ -692,19 +692,23 @@
     function readScene(svgEl, width, height, dOverrides, sessionAxisX) {
         const prospects = [];
         svgEl.querySelectorAll('g[id="layer_Prospectus"] > g[id^="element_"]').forEach(g => {
-            let outline = null, outlineD = null;
+            let outline = null, outlineD = null, outlineEl = null, outlineOthers = [];
             g.querySelectorAll('path').forEach(p => {
                 if (isProspectArt(p)) return;
-                for (const pl of flattenPathD(pathD(p, dOverrides), 1.5)) {
+                const pls = flattenPathD(pathD(p, dOverrides), 1.5);
+                for (const pl of pls) {
                     if (pl.length < 3) continue;
-                    if (!outline || polygonArea(pl) > polygonArea(outline)) { outline = pl; outlineD = pathD(p, dOverrides); }
+                    if (!outline || polygonArea(pl) > polygonArea(outline)) {
+                        outline = pl; outlineD = pathD(p, dOverrides); outlineEl = p; outlineOthers = pls.filter(o => o !== pl);
+                    }
                 }
             });
             if (outline) {
                 const id = g.getAttribute('id');
                 prospects.push({
                     id, name: id.replace(/^element_/, '').replace(/_/g, ' ').replace(/^Prospectus\b/, 'Prospect'), kind: 'prospect', group: g,
-                    outline, rings: [outline], outlineD, bbox: bbox(outline)
+                    // outlineEl / outlineOthers: the path of the outline and its other strokes (redrawn when the top is levelled)
+                    outline, rings: [outline], outlineD, outlineEl, outlineOthers, bbox: bbox(outline)
                 });
             }
         });
@@ -713,11 +717,79 @@
         const profile = layerPolylines(svgEl, 'g[id="layer_Profile"]', dOverrides);
         const radius = (axisX !== null && profile.length) ? radiusByRow(profile, axisX, Math.ceil(height)) : null;
         const parts = readParts(svgEl, dOverrides, axisX, radius);
-        return { width, height, prospects, parts, axisX, profile, radius };
+        // The rim (diameter) line: the height of the top of the vessel
+        const diameter = layerPolylines(svgEl, 'g[id="layer_Diameter"]', dOverrides).flat();
+        const rimY = diameter.length ? bbox(diameter).y0 : null;
+        return { width, height, prospects, parts, axisX, profile, radius, rimY };
+    }
+
+    // The top of a prospect levelled to the rim line: what rises above it is cut off, what stops
+    // just below it (within tol) is raised to it
+    function levelTop(ring, rimY, tol) {
+        const out = [];
+        for (let i = 0; i < ring.length; i++) {
+            const a = ring[i], b = ring[(i + 1) % ring.length];
+            if (a.y >= rimY) out.push(a.y < rimY + tol ? { x: a.x, y: rimY } : a);
+            if ((a.y >= rimY) !== (b.y >= rimY)) {
+                const t = (rimY - a.y) / (b.y - a.y);
+                out.push({ x: a.x + t * (b.x - a.x), y: rimY });
+            }
+        }
+        return out.length >= 3 ? out : ring;
+    }
+
+    // The part of a line drawn across the outline that cuts it: from where it first crosses the outline to
+    // where it last does (an end within `near` of the outline counts as a crossing); null if fewer than two
+    // shortcut: first to last crossing, a line that goes out of the prospect and back in between gives a twisted ring
+    function cutLine(outline, line, near) {
+        const n = outline.length, m = line.length, hits = [];
+        for (let k = 0; k < m - 1; k++) {
+            const p = line[k], q = line[k + 1], rx = q.x - p.x, ry = q.y - p.y;
+            for (let i = 0; i < n; i++) {
+                const a = outline[i], b = outline[(i + 1) % n], sx = b.x - a.x, sy = b.y - a.y;
+                const den = rx * sy - ry * sx;
+                if (!den) continue;
+                const t = ((a.x - p.x) * sy - (a.y - p.y) * sx) / den, u = ((a.x - p.x) * ry - (a.y - p.y) * rx) / den;
+                if (t >= 0 && t <= 1 && u >= 0 && u <= 1) hits.push({ s: k + t, k, pt: { x: p.x + t * rx, y: p.y + t * ry } });
+            }
+        }
+        if (distToPolyline(line[0].x, line[0].y, outline, true) <= near) hits.push({ s: 0, k: 0, pt: line[0] });
+        if (distToPolyline(line[m - 1].x, line[m - 1].y, outline, true) <= near) hits.push({ s: m - 1, k: m - 2, pt: line[m - 1] });
+        if (hits.length < 2) return null;
+        hits.sort((h1, h2) => h1.s - h2.s);
+        const first = hits[0], last = hits[hits.length - 1];
+        if (last.s - first.s < 1e-9) return null;
+        return [first.pt, ...line.slice(first.k + 1, last.k + 1), last.pt];
+    }
+
+    // A fracture traced by hand from the outline back to it: the traced line, closed by the outline between
+    // its two ends on the side with the smaller area (the piece that is missing)
+    function fractureRing(outline, line) {
+        const n = outline.length;
+        const project = p => {
+            let best = { d: Infinity };
+            for (let i = 0; i < n; i++) {
+                const a = outline[i], b = outline[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+                const t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+                const q = { x: a.x + t * dx, y: a.y + t * dy }, d = Math.hypot(q.x - p.x, q.y - p.y);
+                if (d < best.d) best = { d, s: i + t, q };
+            }
+            return best;
+        };
+        // the vertices of the outline met going forward from parameter `from` to parameter `to`
+        const span = (from, to) => {
+            const len = ((to - from) % n + n) % n, out = [];
+            for (let k = Math.floor(from) + 1, s = k - from; s < len; k++, s++) out.push(outline[k % n]);
+            return out;
+        };
+        const A = project(line[0]), B = project(line[line.length - 1]);
+        const head = [A.q, ...line.slice(1, -1), B.q];
+        const forward = head.concat(span(B.s, A.s)), backward = head.concat(span(A.s, B.s).reverse());
+        return polygonArea(forward) <= polygonArea(backward) ? forward : backward;
     }
 
     window.ProspectGeometry = {
-        isProspectArt, flattenPathD, polygonArea, bbox, pointInPolygon, distToSegment, distToPolyline,
+        cutLine, fractureRing, levelTop, isProspectArt, flattenPathD, polygonArea, bbox, pointInPolygon, distToSegment, distToPolyline,
         horizontalSpans, verticalSpans, widenEnds, polylineLength, resample, pointsAlong, mulberry32, pathSampler, offsetPolyline, ribbon, clipPolylineToPolygon,
         simplify, smoothPolyline, radiusByRow, distanceTransform, edgeLine, readScene
     };

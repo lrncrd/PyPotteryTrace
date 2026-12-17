@@ -4070,12 +4070,18 @@ textarea {
 
 .icon-selector {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(6, minmax(0, 1fr)); /* plain 1fr grows to the PNG's own size */
     gap: 8px;
 }
 
 .icon-option {
     aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--bg-surface);
@@ -4431,6 +4437,23 @@ textarea {
 .svg-context-menu-item.danger .menu-badge {
     color: #be123c;
     background: #ffe4e6;
+}
+
+/* Category menu next to a new segment (Segmentation) */
+.seg-category-menu {
+    min-width: 180px;
+}
+
+.seg-category-menu .svg-context-menu-item.active {
+    background: var(--primary-soft, #fff1e8);
+    color: var(--primary, #c2410c);
+}
+
+.seg-category-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex: none;
 }
 
 .svg-context-menu-divider {
@@ -4798,6 +4821,11 @@ textarea {
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     margin-bottom: 10px;
+    /* stays in view at the top of the sidebar while the parameters scroll */
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    box-shadow: 0 8px 0 #ffffff;
 }
 
 .prospect-section {
@@ -4827,11 +4855,13 @@ textarea {
 .prospect-dock.expanded { height: 56vh; }
 .prospect-dock-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .prospect-dock-title {
-    display: flex; align-items: center; gap: 6px;
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
     font-size: 0.75rem; font-weight: 600; color: var(--text-secondary, #475569);
-    height: 24px;
+    min-height: 24px;
 }
-.prospect-dock-title select { font-size: 0.7rem; margin-left: auto; }
+.prospect-dock-title > span:first-child { white-space: nowrap; }
+.prospect-dock-title select { font-size: 0.7rem; margin-left: auto; width: auto; }
+.prospect-dock-ctl { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .prospect-dock-label { font-size: 0.68rem; font-weight: 400; color: var(--text-dim, #64748b); white-space: nowrap; }
 .prospect-dock-view canvas {
     flex: 1; width: 100%; min-height: 0;

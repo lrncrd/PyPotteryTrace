@@ -284,10 +284,14 @@
             capS *= total / need;
             capE *= total / need;
         }
+        // Width variation: a slow swell and narrowing along the channel, from the seed
+        const wr = G().mulberry32((p.seed | 0) * 31 + (p.channelIndex || 0) * 7919 + 11);
+        const wa = wr() * 6.283, wb = wr() * 6.283;
+        const swell = s => 1 + 0.5 * (p.widthJitter || 0) * (0.6 * Math.sin(s / (4 * p.width) + wa) + 0.4 * Math.sin(s / (1.7 * p.width) + wb));
         const A = [], Bf = [], hwArr = [];
         for (let i = 0; i < m; i++) {
             const k = Math.min(endProfile(p.startCap, Math.min(1, S[i] / capS)), endProfile(p.endCap, Math.min(1, (total - S[i]) / capE)));
-            const q = dense[i], hw = h * k;
+            const q = dense[i], hw = h * k * swell(S[i]);
             hwArr.push(hw);
             A.push({ x: q.x - q.ty * hw, y: q.y + q.tx * hw, hw });
             Bf.push({ x: q.x + q.ty * hw, y: q.y - q.tx * hw, hw });
@@ -451,10 +455,14 @@
                 { key: 'capLength', label: 'Rounding length (× half width)', type: 'range', min: 0.3, max: 6, step: 0.1, unitless: true, group: 'Ends' },
                 ...RELIEF_FIELDS,
                 { key: 'innerShade', label: 'Inner shading', type: 'range', min: 0, max: 2, step: 0.05, unitless: true, group: 'Relief' },
+                { key: 'wobble', label: 'Irregularity', type: 'range', min: 0, max: 6, step: 0.1, group: 'Variability' },
+                { key: 'gapJitter', label: 'Spacing variation', type: 'range', min: 0, max: 1, step: 0.05, unitless: true, group: 'Variability' },
+                { key: 'widthJitter', label: 'Width variation', type: 'range', min: 0, max: 1, step: 0.05, unitless: true, group: 'Variability' },
                 SEED_FIELD
             ],
-            scalable: ['width', 'gap', 'strokeWidth', 'shadow'],
-            defaults: { scale: 1, width: 8, strokeWidth: 1, filled: false, lines: 1, gap: 6, startCap: 'round', endCap: 'round', capLength: 1.2, relief: 'incised', shadow: 1.5, innerShade: 1, seed: 1 },
+            scalable: ['width', 'gap', 'strokeWidth', 'shadow', 'wobble'],
+            defaults: { scale: 1, width: 8, strokeWidth: 1, filled: false, lines: 1, gap: 6, startCap: 'round', endCap: 'round', capLength: 1.2, relief: 'incised', shadow: 1.5, innerShade: 1,
+                wobble: 0, gapJitter: 0, widthJitter: 0, seed: 1 },
             build(guide, p, outline, light) {
                 const prims = [];
                 const n = Math.max(1, Math.round(p.lines));
@@ -467,10 +475,24 @@
                 // Centers are a channel width plus the gap apart: channels never overlap
                 const pitch = p.width + p.gap;
                 for (let i = 0; i < n; i++) {
-                    const line = G().offsetPolyline(base, (i - (n - 1) / 2) * pitch);
+                    let line = G().offsetPolyline(base, (i - (n - 1) / 2) * pitch);
+                    if (p.wobble > 0 || p.gapJitter > 0) {
+                        // A hand-cut channel wanders (two sines, like the groove) and drifts from
+                        // its neighbours by up to half the space between them, so they never touch
+                        const rand = G().mulberry32((p.seed | 0) * 31 + i * 7919 + 5);
+                        const a1 = rand() * 6.283, a2 = rand() * 6.283, a3 = rand() * 6.283;
+                        const dense = G().resample(line, step);
+                        let s = 0;
+                        line = dense.map((q, k) => {
+                            if (k) s += Math.hypot(q.x - dense[k - 1].x, q.y - dense[k - 1].y);
+                            const w = (p.wobble || 0) * (0.6 * Math.sin(s / (6 * p.width) + a1) + 0.4 * Math.sin(s / (2.5 * p.width) + a2))
+                                + (p.gapJitter || 0) * p.gap / 2 * Math.sin(s / (15 * p.width) + a3);
+                            return { x: q.x - q.ty * w, y: q.y + q.tx * w };
+                        });
+                    }
                     // An end outside the prospect is not an end: the channel goes on beyond the
                     // border, so it is not closed there
-                    const q = Object.assign({}, p);
+                    const q = Object.assign({}, p, { channelIndex: i });
                     if (outline && line.length > 1) {
                         if (!G().pointInPolygon(line[0].x, line[0].y, outline)) q.startCap = 'open';
                         const e = line[line.length - 1];

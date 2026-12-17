@@ -82,7 +82,8 @@
     const TOOL_KEYS = { v: 'select', h: 'pan', b: 'band', p: 'polyline', f: 'freehand', m: 'stamp' };
     const PHASE_KEYS = { 1: 'shading', 2: 'decorations', 3: 'handles' };
     // the tools each phase draws with (Select and Pan work everywhere)
-    const PHASE_TOOLS = { shading: [], decorations: ['band', 'polyline', 'freehand', 'stamp'], handles: ['handle', 'place'] };
+    const TRACE_NEAR = 10;  // screen px: an end of a fracture line this close to the outline counts as on it
+    const PHASE_TOOLS = { shading: ['fracture'], decorations: ['band', 'polyline', 'freehand', 'stamp'], handles: ['handle', 'place'] };
     const HIT_PX = 10;  // screen px
 
     class ProspectCanvas {
@@ -138,6 +139,7 @@
             this.buildSurfaceControls();
             this.buildFrontControls();
             this.selectedFrontId = null;
+            this.selectedFractureId = null;
             this.frontPts = [];         // vertices of the handle outline being tapped
             this.snapshots = new Map(); // element id -> what was drawn for it, to show all the elements
             this.showAll = true;
@@ -257,12 +259,6 @@
         // document, no view change)
         loadItem(id) {
             this.prospect = this.items.find(p => p.id === id);
-            // Even-odd: the hole of a handle is not part of it
-            this.outlinePath = new Path2D();
-            for (const ring of this.prospect.rings) {
-                ring.forEach((pt, i) => (i ? this.outlinePath.lineTo(pt.x, pt.y) : this.outlinePath.moveTo(pt.x, pt.y)));
-                this.outlinePath.closePath();
-            }
             if (!this.models.has(id)) {
                 const model = M().readModel(this.prospect.group);
                 const history = new (M().History)();
@@ -275,6 +271,7 @@
             B().PRESETS.forEach(p => { this.presetParams[p.id] = B().presetParams(p.id, this.unit); });
             this.selectedId = null;
             this.selectedFrontId = null;
+            this.selectedFractureId = null;
             this.frontPts = [];
             this.fieldKey = '';
             this.rebuildAllDecorations();
@@ -296,7 +293,8 @@
             if (!this.prospect) return;
             this.snapshots.set(this.prospect.id, {
                 item: this.prospect, model: this.model, dots: this.dots, tone: this.tone,
-                frontEdges: this.frontEdges, decoPrims: new Map(this.decoPrims), outlinePath: this.outlinePath
+                frontEdges: this.frontEdges, decoPrims: new Map(this.decoPrims), outlinePath: this.outlinePath,
+                fractureEdges: this.fractureEdges || [], drawnRings: this.drawnRings
             });
         }
 
@@ -329,6 +327,50 @@
             return this.prospect.kind === 'applied' || !!this.scene.radius;
         }
 
+        // The rim line levels the top of a prospect only if it is the top of that prospect
+        // (shortcut: within 10% of its height, a prospect of another vessel on the sheet is left as drawn)
+        get levelApplies() {
+            const p = this.prospect, rimY = this.scene && this.scene.rimY;
+            return !!p && p.kind === 'prospect' && rimY != null && Math.abs(p.bbox.y0 - rimY) <= 0.1 * p.bbox.h;
+        }
+
+        // The rings of the shaded area: the outline (levelled to the rim), its holes and the fractures
+        get shadeRings() {
+            const p = this.prospect, m = this.model;
+            // shortcut: fixed 3% snap band, tie it to the stroke width if it raises too much of the sides
+            const outer = m && m.levelTop && this.levelApplies ? G().levelTop(p.outline, this.scene.rimY, Math.max(3, 0.03 * p.bbox.h)) : p.outline;
+            const fractures = ((m && m.fractures) || []).map(f => f.ring.map(([x, y]) => ({ x, y })));
+            return [outer, ...p.rings.slice(1), ...fractures];
+        }
+
+        // The break lines of the fractures, drawn like the outline: the stretches of their rings that are not on it
+        computeFractureEdges() {
+            const outline = this.prospect.outline, lines = [];
+            for (const f of (this.model && this.model.fractures) || []) {
+                const ring = f.ring.map(([x, y]) => ({ x, y })), n = ring.length;
+                const on = ring.map(q => G().distToPolyline(q.x, q.y, outline, true) < 0.5);
+                const edge = i => !(on[i] && on[(i + 1) % n]);  // segment i -> i+1
+                const start = ring.findIndex((_, i) => edge(i) && !edge((i + n - 1) % n));
+                if (start < 0) {
+                    if (edge(0)) lines.push([...ring, ring[0]]);  // (all of it is a break line)
+                    continue;
+                }
+                let line = null;
+                for (let k = 0; k < n; k++) {
+                    const i = (start + k) % n;
+                    if (edge(i)) (line = line || [ring[i]]).push(ring[(i + 1) % n]);
+                    else if (line) { lines.push(line); line = null; }
+                }
+                if (line) lines.push(line);
+            }
+            return lines;
+        }
+
+        get shadeKey() {
+            const m = this.model;
+            return m ? `${m.levelTop && this.levelApplies ? 1 : 0}|${m.fractures.map(f => f.id).join(',')}` : '';
+        }
+
         // Height that scales the dots: the vessel's, so a handle has the same dots as the body
         get referenceHeight() {
             if (this.scene.radius) return this.scene.radius.height;
@@ -344,12 +386,12 @@
 
         // Luminance field of the vessel (cached): its range is also the scale of the applied
         // parts, so their tone matches the body of the vessel
-        vesselField(sh) {
+        vesselField(sh, rings = null, ringsKey = '') {
             const vessel = this.vessel;
             if (!vessel) return null;
-            const key = `${vessel.id}|${sh.direction}|${sh.elevation}|${vessel.outline.length}|${this.scene.axisX}`;
+            const key = `${vessel.id}|${sh.direction}|${sh.elevation}|${vessel.outline.length}|${this.scene.axisX}|${ringsKey}`;
             if (!this.vesselCache || this.vesselCache.key !== key) {
-                this.vesselCache = { key, field: S().computeLuminance(vessel.outline, this.scene.radius, this.scene.axisX, sh) };
+                this.vesselCache = { key, field: S().computeLuminance(rings || vessel.outline, this.scene.radius, this.scene.axisX, sh) };
             }
             return this.vesselCache.field;
         }
@@ -409,7 +451,17 @@
         }
 
         recomputeShading(stride = 1) {
+            // What the decorations are cut by, as in the saved SVG: even-odd, so the hole of a handle and the
+            // fractures are not part of it (and the top is levelled to the rim)
+            this.outlinePath = new Path2D();
+            for (const ring of this.shadeRings) {
+                ring.forEach((pt, i) => (i ? this.outlinePath.lineTo(pt.x, pt.y) : this.outlinePath.moveTo(pt.x, pt.y)));
+                this.outlinePath.closePath();
+            }
             this.computeShading(stride);
+            this.fractureEdges = this.computeFractureEdges();
+            // the outline as drawn: its top levelled to the rim, when it is
+            this.drawnRings = [this.shadeRings[0], ...this.prospect.rings.slice(1)];
             this.saveSnapshot();
             if (window.prospect3d) window.prospect3d.invalidate();
         }
@@ -425,16 +477,17 @@
             if (sh.mode === 'none') return;
             const applied = this.prospect.kind === 'applied';
             const su = this.model.surface;
+            const shadeRings = this.shadeRings, shadeKey = this.shadeKey;
             let field;
             if (this.prospect === this.vessel) {
-                field = this.vesselField(sh);
+                field = this.vesselField(sh, shadeRings, shadeKey);
             } else {
-                const key = `${this.prospect.id}|${sh.direction}|${sh.elevation}|${this.prospect.outline.length}|${this.scene.axisX}` +
+                const key = `${this.prospect.id}|${sh.direction}|${sh.elevation}|${this.prospect.outline.length}|${this.scene.axisX}|${shadeKey}` +
                     (applied ? `|${su.bevel}|${su.relief}` : '');
                 if (key !== this.fieldKey) {
                     this.baseField = applied
-                        ? S().computeInflateLuminance(this.prospect.rings, su, sh, this.vesselRange(sh))
-                        : S().computeLuminance(this.prospect.outline, this.scene.radius, this.scene.axisX, sh);
+                        ? S().computeInflateLuminance(shadeRings, su, sh, this.vesselRange(sh))
+                        : S().computeLuminance(shadeRings, this.scene.radius, this.scene.axisX, sh);
                     this.fieldKey = key;
                 }
                 field = this.baseField;
@@ -445,7 +498,7 @@
                 field = SU.compose(field, [...this.frontRasters.values()]);
             }
             this.field = field;
-            const rings = this.prospect.rings.concat(this.frontEdges);
+            const rings = shadeRings.concat(this.frontEdges);
             this.density = S().computeDensity(this.field, sh);
             // The floor of the decorations is shaded by the marks themselves
             const shades = [];
@@ -454,7 +507,7 @@
             if (sh.mode === 'stipple') {
                 const dotR = S().defaultDotRadius({ height: this.referenceHeight }) * sh.dotScale;
                 // No dots on or inside the decorations
-                const blocked = S().decorationMask(this.field, this.decoPrims.values(), dotR * 1.5, this.prospect.rings);
+                const blocked = S().decorationMask(this.field, this.decoPrims.values(), dotR * 1.5, shadeRings);
                 this.dots = S().stipple(this.field, this.density, rings, sh, dotR, blocked);
                 // A handle that goes beyond the prospect (a wide attachment) is cut by its outline
                 if (this.frontRasters.size) this.dots = this.dots.filter(([x, y]) => this.insideProspect(x, y));
@@ -906,7 +959,7 @@
 
         frontLabel(f, i) {
             const part = this.scene.parts.find(p => p.id === f.part);
-            const name = `${f.axis === 'x' ? (f.kind === 'lug' ? 'Lug' : 'Horizontal handle') : 'Handle'}${part ? ` (${part.name})` : ' (no section view: pick one above)'}`;
+            const name = `${f.axis === 'x' ? (f.kind === 'lug' ? 'Lug' : 'Horizontal handle') : 'Handle'}${part ? ` (${part.name})` : ' (no side view: pick one)'}`;
             const section = f.axis === 'x' && SECTION_PRESETS[f.section] ? `, ${SECTION_PRESETS[f.section].label.toLowerCase()}` : '';
             return `${i + 1}. ${name}${section}${f.source === 'derived' ? ' (placed)' : ''}`;
         }
@@ -916,19 +969,32 @@
             if (!panel) return;
             panel.style.display = this.handlesAvailable ? '' : 'none';
             if (!this.handlesAvailable) return;
+            // New part: its side view is the panel's own choice, kept while parts are selected
             const select = document.getElementById('prospect-front-part');
-            const current = select.value;
-            select.innerHTML = '';
-            this.scene.parts.forEach(p => {
-                const opt = document.createElement('option');
-                opt.value = p.id;
-                opt.textContent = p.name;
-                select.appendChild(opt);
-            });
-            // the selected part shows its own section view
+            const fill = (el, want) => {
+                el.innerHTML = '';
+                this.scene.parts.forEach(p => {
+                    const opt = document.createElement('option');
+                    opt.value = p.id;
+                    opt.textContent = p.name;
+                    el.appendChild(opt);
+                });
+                if (this.scene.parts.some(p => p.id === want)) el.value = want;
+                else if (el.id === 'prospect-sel-part') {
+                    // (a part from an older version, with no side view: it takes the one picked here)
+                    el.insertAdjacentHTML('afterbegin', '<option value="" selected>Pick its side view</option>');
+                }
+            };
+            fill(select, select.value);
             const sel = this.selectedFront;
-            const want = sel && this.scene.parts.some(p => p.id === sel.part) ? sel.part : current;
-            if (this.scene.parts.some(p => p.id === want)) select.value = want;
+            document.getElementById('prospect-selected-part-panel').style.display = sel ? '' : 'none';
+            if (sel) {
+                fill(document.getElementById('prospect-sel-part'), sel.part);
+                document.getElementById('prospect-selected-part-title').textContent = this.frontLabel(sel, this.model.fronts.indexOf(sel));
+            }
+            // the 3D views open by themselves for a newly selected part (closing them is then respected)
+            if (sel && sel.id !== this.dockShownFor && window.prospect3d && this.dockAllowed) window.prospect3d.setVisible(true);
+            this.dockShownFor = sel ? sel.id : null;
             // every part needs the section drawn next to the profile
             const none = !this.scene.parts.length;
             document.getElementById('prospect-front-nopart').style.display = none ? '' : 'none';
@@ -1084,8 +1150,128 @@
             this.redraw();
         }
 
+        // ------------------------------------------------------------------
+        // Fractures: white areas of the drawing (the break of a sherd) that are never shaded
+        // ------------------------------------------------------------------
+
+        // The area is read from the scan: the paper around the click that the lines close
+        async markFracture(ip) {
+            if (!this.insideProspect(ip.x, ip.y)) return;
+            const sessionId = window.app && window.app.sessionId;
+            const model = this.model, prospect = this.prospect;
+            const notify = (msg, type) => window.app.showNotification && window.app.showNotification(msg, type);
+            try {
+                if (!sessionId) { notify('Without the scan (open the project in Segmentation) a fracture is traced: drag from the outline back to it', 'info'); return; }
+                const res = await fetch('/api/fracture_region', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: sessionId, x: ip.x, y: ip.y, outline: prospect.outline.map(q => [q.x, q.y]) })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ring) { notify(data.error || 'No closed white area here', 'warning'); return; }
+                const f = { id: 'fracture_' + Date.now().toString(36), ring: data.ring.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]) };
+                model.fractures.push(f);
+                if (this.model !== model) return;  // (another element was opened meanwhile: kept in its model)
+                this.selectedFractureId = f.id;
+                this.recomputeShading();
+                this.pushHistory();
+                this.updateUI();
+                this.redraw();
+            } catch (e) {
+                notify('Fracture detection failed: ' + e.message, 'error');
+            }
+        }
+
+        // A fracture traced by hand across the prospect: the part of the line inside it cuts it
+        addTracedFracture(pts) {
+            const line = G().simplify(G().smoothPolyline(G().resample(pts, 2 / this.scale), 2), 0.3 / this.scale);
+            const cut = G().cutLine(this.prospect.outline, line, TRACE_NEAR / this.scale);
+            if (!cut) {
+                window.app.showNotification && window.app.showNotification('The line must cross the outline twice (or start and end on it)', 'info');
+                return;
+            }
+            const ring = G().fractureRing(this.prospect.outline, cut);
+            if (G().polygonArea(ring) * this.scale * this.scale < 50) return;  // (out and straight back)
+            const f = { id: 'fracture_' + Date.now().toString(36), ring: ring.map(q => [+q.x.toFixed(2), +q.y.toFixed(2)]) };
+            this.model.fractures.push(f);
+            this.selectedFractureId = f.id;
+            this.recomputeShading();
+            this.pushHistory();
+            this.updateUI();
+            this.redraw();
+        }
+
+        // The first time the fractures are marked, those on the scan are found by themselves (like the opening of
+        // a handle); then the user removes the wrong ones and clicks the missing ones
+        async detectFractures() {
+            const sessionId = window.app && window.app.sessionId;
+            const model = this.model, prospect = this.prospect;
+            if (!sessionId || !prospect) return;
+            model.fracturesDetected = true;
+            const notify = (msg, type) => window.app.showNotification && window.app.showNotification(msg, type);
+            try {
+                const res = await fetch('/api/fracture_regions', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: sessionId, outline: prospect.outline.map(q => [q.x, q.y]) })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || res.statusText);
+                // (not where one is marked already)
+                const fresh = data.rings.filter(ring => {
+                    const [cx, cy] = ring.reduce((s, [x, y]) => [s[0] + x / ring.length, s[1] + y / ring.length], [0, 0]);
+                    return !model.fractures.some(f => G().pointInPolygon(cx, cy, f.ring.map(([px, py]) => ({ x: px, y: py }))));
+                });
+                fresh.forEach((ring, i) => model.fractures.push({
+                    id: 'fracture_' + Date.now().toString(36) + i,
+                    ring: ring.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)])
+                }));
+                if (this.model !== model) return;
+                notify(fresh.length
+                    ? `Found ${fresh.length === 1 ? '1 fracture' : fresh.length + ' fractures'}: select and Del to remove a wrong one, click a white area to add one`
+                    : data.rings.length ? 'The fractures found on the scan are all marked already'
+                    : 'No fracture found: click inside a white area to mark one', fresh.length ? 'success' : 'info');
+                this.recomputeShading();
+                this.pushHistory();
+                this.updateUI();
+                this.redraw();
+            } catch (e) {
+                model.fracturesDetected = false;
+                notify('Fracture detection failed: ' + e.message, 'error');
+            }
+        }
+
+        hitFracture(x, y) {
+            const list = (this.model && this.model.fractures) || [];
+            return list.find(f => G().pointInPolygon(x, y, f.ring.map(([px, py]) => ({ x: px, y: py })))) || null;
+        }
+
+        deleteFracture(id) {
+            this.model.fractures = this.model.fractures.filter(f => f.id !== id);
+            if (this.selectedFractureId === id) this.selectedFractureId = null;
+            this.recomputeShading();
+            this.pushHistory();
+            this.updateUI();
+            this.redraw();
+        }
+
+        updateFractureList() {
+            const list = document.getElementById('prospect-fractures-list');
+            if (!list) return;
+            list.innerHTML = '';
+            ((this.model && this.model.fractures) || []).forEach((f, i) => {
+                const row = document.createElement('div');
+                row.className = 'prospect-deco-row' + (f.id === this.selectedFractureId ? ' active' : '');
+                row.innerHTML = `<span>Fracture ${i + 1}</span><button class="toolbar-btn" title="Delete"><i class="bi bi-trash"></i></button>`;
+                row.addEventListener('click', () => { this.selectedFractureId = f.id; this.updateUI(); this.redraw(); });
+                row.querySelector('button').addEventListener('click', ev => { ev.stopPropagation(); this.deleteFracture(f.id); });
+                list.appendChild(row);
+            });
+        }
+
         // Del and the trash button: the selected decoration, otherwise the selected handle or lug
         deleteSelected() {
+            if (this.selectedFractureId) { this.deleteFracture(this.selectedFractureId); return; }
             if (!this.selected) { if (this.selectedFront) this.deleteFront(this.selectedFrontId); return; }
             this.model.decorations = this.model.decorations.filter(d => d.id !== this.selectedId);
             this.decoPrims.delete(this.selectedId);
@@ -1148,6 +1334,7 @@
             this.entry.model = model;
             if (this.selectedId && !model.decorations.find(d => d.id === this.selectedId)) this.selectedId = null;
             if (this.selectedFrontId && !model.fronts.find(f => f.id === this.selectedFrontId)) this.selectedFrontId = null;
+            if (this.selectedFractureId && !model.fractures.find(f => f.id === this.selectedFractureId)) this.selectedFractureId = null;
             this.rebuildAllDecorations();
             this.recomputeShading();
             this.dirty = true;
@@ -1166,12 +1353,18 @@
             if (!this.prospect || !this.model) return;
             const sh = this.model.shading;
             if (sh.mode === 'tone' && !this.tone && this.shadingAvailable) this.recomputeShading();
+            const shadeRings = this.shadeRings, p = this.prospect;
+            const ringD = (r, closed = true) => r.map((q, i) => `${i ? 'L' : 'M'} ${q.x.toFixed(2)} ${q.y.toFixed(2)}`).join(' ') + (closed ? ' Z' : '');
             M().writeArt(this.prospect.group, this.model, {
                 dots: this.shadingAvailable ? this.dots : [],
                 tone: this.shadingAvailable ? this.tone : null,
                 decorations: this.decoPrims,
                 frontEdges: this.frontEdges,
-                clipD: this.prospect.outlineD || (this.prospect.outline.map((q, i) => `${i ? 'L' : 'M'} ${q.x.toFixed(2)} ${q.y.toFixed(2)}`).join(' ') + ' Z')
+                fractureEdges: this.fractureEdges || [],
+                levelled: shadeRings[0] !== p.outline && p.outlineEl
+                    ? { el: p.outlineEl, d: [ringD(shadeRings[0]), ...p.outlineOthers.map(o => ringD(o, false))].join(' ') } : null,
+                // as drawn, unless the top is levelled or fractures are cut out of it
+                clipD: (shadeRings[0] === p.outline && shadeRings.length === p.rings.length && p.outlineD) || shadeRings.map(r => ringD(r)).join(' ')
             });
         }
 
@@ -1256,6 +1449,8 @@
             if (!this.scene) return;
             ctx.setTransform(dpr * this.scale, 0, 0, dpr * this.scale, dpr * this.ox, dpr * this.oy);
             const px = 1 / this.scale;  // one screen px in image units
+            // the brush preview follows the zoom of the canvas
+            if (this.previewTarget && this.previewScale !== this.scale) this.drawBrushPreview(this.previewTarget);
 
             if (this.showBg && this.bgImage) {
                 ctx.globalAlpha = this.bgOpacity;
@@ -1306,7 +1501,8 @@
                     ctx.restore();
                     ctx.strokeStyle = '#000000';
                     ctx.lineWidth = Math.max(px, 1);
-                    for (const ring of snap.item.rings) this.strokePolyline(G().edgeLine(ring), !ring.open);
+                    for (const ring of snap.drawnRings || snap.item.rings) this.strokePolyline(G().edgeLine(ring), !ring.open);
+                    for (const line of snap.fractureEdges) this.strokePolyline(line, false);
                     ctx.fillStyle = '#000000';
                     // (the handles are cut by the outline of the prospect)
                     ctx.save();
@@ -1352,7 +1548,23 @@
             // Outline
             ctx.strokeStyle = '#000000';
             ctx.lineWidth = Math.max(px, 1);
-            for (const ring of this.prospect.rings) this.strokePolyline(G().edgeLine(ring), !ring.open);
+            for (const ring of this.drawnRings || this.prospect.rings) this.strokePolyline(G().edgeLine(ring), !ring.open);
+            for (const line of this.fractureEdges || []) this.strokePolyline(line, false);  // (the break lines)
+            // Fractures: dashed, the selected one in blue
+            for (const f of (this.model && this.model.fractures) || []) {
+                const sel = f.id === this.selectedFractureId;
+                ctx.strokeStyle = sel ? '#2563eb' : 'rgba(220, 38, 38, 0.8)';
+                ctx.lineWidth = (sel ? 2 : 1.2) * px;
+                ctx.setLineDash([5 * px, 3 * px]);
+                this.strokePolyline(f.ring.map(([x, y]) => ({ x, y })), true);
+                ctx.setLineDash([]);
+            }
+            // The fracture being traced
+            if (this.action && this.action.type === 'ftrace') {
+                ctx.strokeStyle = 'rgba(220, 38, 38, 0.9)';
+                ctx.lineWidth = 1.5 * px;
+                this.strokePolyline(this.action.pts);
+            }
             ctx.fillStyle = '#000000';
             ctx.save();
             ctx.clip(this.outlinePath, 'evenodd');
@@ -1543,24 +1755,15 @@
             const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
             on('prospect-element-select', 'change', e => this.setProspect(e.target.value));
             on('prospect-reseed-btn', 'click', () => this.reseed());
-            on('prospect-front-place', 'click', () => this.setTool('handle'));
-            on('prospect-front-derive', 'click', () => this.setTool('place'));
+            on('prospect-find-fractures', 'click', () => this.detectFractures());
             on('prospect-front-adopt', 'click', () => this.adoptFront());
             on('prospect-front-kind', 'change', () => this.updateHandlesPanel());
             on('prospect-front-section', 'change', e => this.setFrontSection(e.target.value));
             on('prospect-front-lume', 'change', e => this.setLumeShape(e.target.value));
-            // the section view of the selected part (one without it, from an older version, takes it here)
-            // A part without a section view (from an older version) takes the one chosen here; otherwise the choice
-            // is for the next part placed, and the selected one is let go
-            on('prospect-front-part', 'change', e => {
+            // the side view of the selected part: the part is rebuilt from the one chosen
+            on('prospect-sel-part', 'change', e => {
                 const f = this.selectedFront;
-                if (!f || f.part === e.target.value) return;
-                if (this.scene.parts.some(p => p.id === f.part)) {
-                    this.selectedFrontId = null;
-                    this.updateUI();
-                    this.redraw();
-                    return;
-                }
+                if (!f || !e.target.value || f.part === e.target.value) return;
                 f.part = e.target.value;
                 if (f.source === 'derived') this.refitPlaced(f);
                 this.recomputeShading();
@@ -1581,6 +1784,13 @@
             on('prospect-reset-brush', 'click', () => this.resetBrush());
             on('prospect-reset-shading', 'click', () => this.resetShading());
             on('prospect-reset-surface', 'click', () => this.resetSurface());
+            on('prospect-level-top', 'change', e => {
+                if (!this.model) return;
+                this.model.levelTop = e.target.checked;
+                this.recomputeShading();
+                this.pushHistory();
+                this.redraw();
+            });
         }
 
         screenPoint(e) {
@@ -1622,6 +1832,10 @@
                 case 'place':
                     this.placeApplied(ip);
                     break;
+                case 'fracture':
+                    // a drag traces a break line, a click takes the white area around it (on pointer up)
+                    this.action = { type: 'ftrace', pts: [ip] };
+                    break;
                 case 'band':
                     this.action = { type: 'band', x: ip.x, y: ip.y };
                     break;
@@ -1658,8 +1872,13 @@
             }
             const hit = this.phase === 'decorations' ? this.hitDecoration(ip.x, ip.y) : null;
             const frontId = this.phase === 'handles' ? this.hitFront(ip.x, ip.y) : null;
+            const fracture = this.phase === 'shading' ? this.hitFracture(ip.x, ip.y) : null;
+            if ((fracture ? fracture.id : null) !== this.selectedFractureId) {
+                this.selectedFractureId = fracture ? fracture.id : null;
+                this.updateUI();
+            }
             // Nothing of the current element: another element of the drawing becomes the current one
-            if (!hit && !frontId && this.showAll && !G().pointInPolygon(ip.x, ip.y, this.prospect.outline)) {
+            if (!hit && !frontId && !fracture && this.showAll && !G().pointInPolygon(ip.x, ip.y, this.prospect.outline)) {
                 const other = this.hitOtherItem(ip.x, ip.y);
                 if (other) { this.setProspect(other.id, false); return; }
             }
@@ -1700,6 +1919,12 @@
                     const evp = this.screenPoint(ev);
                     const p = this.toImage(evp.x, evp.y);
                     const last = a.pts[a.pts.length - 1];
+                    if (Math.hypot(p.x - last.x, p.y - last.y) * this.scale >= 1.5) a.pts.push(p);
+                }
+            } else if (a.type === 'ftrace') {
+                const events = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+                for (const ev of events) {
+                    const evp = this.screenPoint(ev), p = this.toImage(evp.x, evp.y), last = a.pts[a.pts.length - 1];
                     if (Math.hypot(p.x - last.x, p.y - last.y) * this.scale >= 1.5) a.pts.push(p);
                 }
             } else if (a.type === 'fvertex') {
@@ -1747,6 +1972,9 @@
                     const smooth = G().smoothPolyline(G().resample(a.pts, 2 / this.scale), 2);
                     this.addDecoration(G().simplify(smooth, 0.3 / this.scale));
                 }
+            } else if (a.type === 'ftrace') {
+                if (G().polylineLength(a.pts) * this.scale < 8) this.markFracture(a.pts[0]);
+                else this.addTracedFracture(a.pts);
             } else if ((a.type === 'fvertex' || a.type === 'fmove') && a.moved) {
                 this.recomputeShading();
                 this.pushHistory();
@@ -1834,6 +2062,7 @@
             if (tool !== 'polyline' && this.polyPts.length) this.finishPolyline();
             if (PHASE_TOOLS.decorations.includes(tool)) this.decoTool = tool;
             this.tool = tool;
+            if (tool === 'fracture' && this.model && !this.model.fracturesDetected) this.detectFractures();
             this.updateUI();
             this.redraw();
         }
@@ -1868,6 +2097,7 @@
             this.phase = phase;
             this.selectedId = null;
             this.selectedFrontId = null;
+            this.selectedFractureId = null;
             this.tool = phase === 'decorations' ? (this.decoTool === 'stamp' && !this.canStamp ? 'band' : this.decoTool) : 'select';
             if (refresh) { this.updateUI(); this.redraw(); }
         }
@@ -1942,7 +2172,7 @@
                 finish.title = this.tool === 'handle' ? 'Close the outline (Enter)' : 'Finish the polyline (Enter)';
             }
             const del = document.getElementById('prospect-delete-btn');
-            if (del) del.disabled = !this.selected && !this.selectedFront;
+            if (del) del.disabled = !this.selected && !this.selectedFront && !this.selectedFractureId;
             this.canvas.style.cursor = this.tool === 'pan' ? 'grab' : (this.tool === 'select' ? 'default' : 'crosshair');
             this.updateUndoButtons();
             this.updateShadingPanel();
@@ -1969,6 +2199,24 @@
             if (modes) modes.classList.toggle('disabled', !available);
             if (!this.model) return;
             const sh = this.model.shading;
+            // Area of the shading: top on the rim line, fractures left white
+            const level = document.getElementById('prospect-level-top');
+            if (level) {
+                level.checked = !!this.model.levelTop;
+                level.disabled = !this.levelApplies;
+                level.closest('.form-group').style.display = this.prospect.kind === 'prospect' ? '' : 'none';
+                level.closest('label').title = this.levelApplies ? 'Cut the outline and its shading at the rim (diameter) line, and raise them to it where they stop just below'
+                    : this.scene.rimY == null ? 'No diameter line in the drawing' : 'The diameter line is not at the top of this prospect';
+            }
+            const fractureBtn = document.querySelector('[data-prospect-tool="fracture"]');
+            if (fractureBtn) {
+                const scan = !!(window.app && window.app.sessionId);
+                fractureBtn.title = 'Draw a break line across the outline' +
+                    (scan ? ', or click a white area closed by its break line' : ' (clicking a white area needs the scan: open the project in Segmentation)');
+                const find = document.getElementById('prospect-find-fractures');
+                if (find) { find.disabled = !scan; find.title = scan ? 'Look for the fractures on the scan again (those already marked are kept)' : 'Needs the scan of the drawing: open the project in Segmentation first'; }
+            }
+            this.updateFractureList();
             document.querySelectorAll('input[name="prospect-shading-mode"]').forEach(r => {
                 r.checked = r.value === sh.mode;
                 r.disabled = !available;
@@ -2101,10 +2349,12 @@
         }
 
         // Swatch of the current brush (with the parameters being edited) on a sample path, drawn
-        // at the size the marks really have, whatever the resolution of the scan
+        // at the zoom of the canvas: the marks look as big as they will once drawn
         drawBrushPreview(target) {
             const canvas = document.getElementById('prospect-brush-preview');
             if (!canvas || !target) return;
+            this.previewTarget = target;
+            this.previewScale = this.scale;
             const dpr = window.devicePixelRatio || 1;
             const cssW = canvas.clientWidth || 240, cssH = canvas.clientHeight || 110;
             if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
@@ -2115,8 +2365,8 @@
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            // 1 unit of the prospect = 2.2 preview px
-            const k = 2.2 / (this.unit || 1);
+            // preview px per image px, as on the canvas
+            const k = this.scale || 2.2 / (this.unit || 1);
             ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
             const W = cssW / k, H = cssH / k;
             const guide = [];

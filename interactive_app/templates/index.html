@@ -491,6 +491,10 @@
                                 </div>
                             </div>
                         </div>
+                        <button class="btn btn-secondary" id="suggest-segments-btn" style="width: 100%; margin-top: 8px;"
+                            title="Find the closed shapes of the drawing (profile, prospect, handles) without SAM: click one to use it">
+                            <i class="bi bi-magic"></i> Suggest segments
+                        </button>
                     </div>
 
                     <div class="panel">
@@ -958,6 +962,20 @@
                             <div id="prospect-surface-controls"></div>
                             <button id="prospect-reset-surface" class="btn btn-secondary" style="width: 100%; margin-bottom: 6px;">Reset side edges</button>
                         </div>
+                        <div class="form-group" style="margin-top: 10px;">
+                            <label><input type="checkbox" id="prospect-level-top" checked> Level the top to the rim line</label>
+                        </div>
+                        <div class="mode-selector prospect-tools">
+                            <button class="mode-btn" data-prospect-tool="fracture">
+                                <span class="mode-icon"><i class="bi bi-lightning"></i></span>
+                                <span>Mark fracture</span>
+                                <span class="mode-desc">Draw across the outline, or click a white area</span>
+                            </button>
+                        </div>
+                        <button id="prospect-find-fractures" class="btn btn-secondary btn-small" style="width: 100%; margin-bottom: 6px;" title="Look for the fractures on the scan again (those already marked are kept)">
+                            <i class="bi bi-search"></i> Find fractures on the scan
+                        </button>
+                        <div id="prospect-fractures-list" style="margin-bottom: 8px;"></div>
                         <button id="prospect-reseed-btn" class="btn btn-secondary" style="width: 100%;">
                             <i class="bi bi-shuffle"></i> New dot pattern
                         </button>
@@ -1005,8 +1023,8 @@
                     </div>
                     <div class="prospect-phase" data-phase="handles" style="display: none;">
                     <div class="panel" id="prospect-handles-panel" style="display: none;">
-                        <h2><i class="bi bi-link-45deg"></i> Handles and lugs</h2>
-                        <p class="prospect-status">Applied parts, each one from its section drawn next to the profile (segment it as Handle or Application). Trace the outline on the original drawing (the drawing rules), or place a default shape and adjust it in the 3D views (the 3D proposes; adopt it to edit its outline).</p>
+                        <h2><i class="bi bi-plus-circle"></i> New part</h2>
+                        <p class="prospect-status">Each part is built from its side view, the section drawn next to the profile (segmented as Handle or Application). Trace its outline on the drawing, or place a default shape and shape it in the 3D views.</p>
                         <div class="form-group">
                             <label for="prospect-front-kind">Type</label>
                             <select id="prospect-front-kind" class="form-control">
@@ -1016,16 +1034,29 @@
                             </select>
                         </div>
                         <div class="form-group" id="prospect-front-part-group">
-                            <label for="prospect-front-part">Section view (next to the profile)</label>
+                            <label for="prospect-front-part">Side view</label>
                             <select id="prospect-front-part" class="form-control"></select>
                             <p id="prospect-front-nopart" class="prospect-status" style="display: none;">No section view in this drawing: segment the section of the part next to the profile as Handle or Application and vectorize again.</p>
                         </div>
-                        <button id="prospect-front-place" class="btn btn-secondary" style="width: 100%;">
-                            <i class="bi bi-vector-pen"></i> Outline on the drawing
-                        </button>
-                        <button id="prospect-front-derive" class="btn btn-secondary" style="width: 100%; margin-top: 6px;">
-                            <i class="bi bi-plus-circle"></i> Place a default shape
-                        </button>
+                        <div class="mode-selector prospect-tools">
+                            <button class="mode-btn" id="prospect-front-place" data-prospect-tool="handle" title="Click the outline on the drawing: its two ends and its sides; click the first point, double-click or Enter to close">
+                                <span class="mode-icon"><i class="bi bi-vector-pen"></i></span>
+                                <span>Trace outline</span>
+                                <span class="mode-desc">On the drawing</span>
+                            </button>
+                            <button class="mode-btn" id="prospect-front-derive" data-prospect-tool="place" title="Click where the part goes: a default shape is placed, to shape in the 3D views">
+                                <span class="mode-icon"><i class="bi bi-plus-circle"></i></span>
+                                <span>Place shape</span>
+                                <span class="mode-desc">Then shape it in 3D</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="panel" id="prospect-selected-part-panel" style="display: none;">
+                        <h2><i class="bi bi-link-45deg"></i> <span id="prospect-selected-part-title">Selected part</span></h2>
+                        <div class="form-group">
+                            <label for="prospect-sel-part">Side view</label>
+                            <select id="prospect-sel-part" class="form-control"></select>
+                        </div>
                         <button id="prospect-front-adopt" class="btn btn-secondary" style="width: 100%; display: none;">
                             <i class="bi bi-check2-square"></i> Adopt the outline from the 3D
                         </button>
@@ -1077,13 +1108,11 @@
                         </div>
                         <div class="prospect-dock-view">
                             <div class="prospect-dock-title"><span id="prospect-top-title">From above</span>
-                                <label class="prospect-dock-label" for="prospect-view-slice" id="prospect-view-slice-label" style="margin-left: auto;">Height</label>
-                                <input type="range" id="prospect-view-slice" min="0" max="100" value="50" title="Where the section is: height of a vertical handle, position along the length of a horizontal one" style="width: 90px;">
+                                <span class="prospect-dock-ctl"><label class="prospect-dock-label" for="prospect-view-slice" id="prospect-view-slice-label">Height</label> <input type="range" id="prospect-view-slice" min="0" max="100" value="50" title="Where the section is: height of a vertical handle, position along the length of a horizontal one" style="width: 90px;"></span>
                                 <button id="prospect-sec-sym" class="toolbar-btn" title="The two shoulders of the section move together"><i class="bi bi-symmetry-vertical"></i></button>
                                 <button id="prospect-sec-clear" class="toolbar-btn" title="Remove the section edited at this height"><i class="bi bi-eraser"></i></button>
                                 <button id="prospect-sec-reset" class="toolbar-btn" title="One section for the whole handle again (Edge rounding)"><i class="bi bi-arrow-counterclockwise"></i></button>
-                                <label class="prospect-dock-label" for="prospect-plan-shift" id="prospect-plan-shift-label" style="display: none;">Out / in</label>
-                                <input type="range" id="prospect-plan-shift" min="-30" max="30" step="0.5" value="0" title="Move the whole handle (crest and opening) out of the wall or into it" style="width: 80px; display: none;">
+                                <span class="prospect-dock-ctl"><label class="prospect-dock-label" for="prospect-plan-shift" id="prospect-plan-shift-label" style="display: none;">Out / in</label> <input type="range" id="prospect-plan-shift" min="-30" max="30" step="0.5" value="0" title="Move the whole handle (crest and opening) out of the wall or into it" style="width: 80px; display: none;"></span>
                                 <button id="prospect-lume-reset" class="toolbar-btn" title="Opening: back to the chosen shape, as deep as in the section drawn" style="display: none;"><i class="bi bi-circle"></i></button>
                             </div>
                             <canvas id="prospect-view-top"></canvas>
@@ -1096,8 +1125,7 @@
                                     <option value="none">vessel: hidden</option>
                                 </select>
                                 <button id="prospect-view-quads" class="toolbar-btn" title="Show the quads of the mesh"><i class="bi bi-grid-3x3"></i></button>
-                                <label class="prospect-dock-label" for="prospect-view-quad-size">Quad size</label>
-                                <input type="range" id="prospect-view-quad-size" min="3" max="24" step="1" value="8" title="Size of the quads (px of the drawing)" style="width: 60px;">
+                                <span class="prospect-dock-ctl"><label class="prospect-dock-label" for="prospect-view-quad-size">Quad size</label> <input type="range" id="prospect-view-quad-size" min="3" max="24" step="1" value="8" title="Size of the quads (px of the drawing)" style="width: 60px;"></span>
 
                                 <button id="prospect-view-reset" class="toolbar-btn" title="Reset the view (double-click)"><i class="bi bi-arrow-counterclockwise"></i></button>
                                 <button id="prospect-dock-expand" class="toolbar-btn" title="Larger"><i class="bi bi-arrows-angle-expand"></i></button>
@@ -1117,7 +1145,7 @@
                         <button id="prospect-undo" class="toolbar-btn" title="Undo (Ctrl+Z)" disabled><i class="bi bi-arrow-counterclockwise"></i></button>
                         <button id="prospect-redo" class="toolbar-btn" title="Redo (Ctrl+Shift+Z)" disabled><i class="bi bi-arrow-clockwise"></i></button>
                         <div class="toolbar-divider"></div>
-                        <button id="prospect-dock-toggle" class="toolbar-btn" title="3D views of handles and lugs" style="display: none;"><i class="bi bi-box"></i></button>
+                        <button id="prospect-dock-toggle" class="toolbar-btn" title="Show or hide the 3D views" style="display: none;"><i class="bi bi-box"></i></button>
                         <button id="prospect-delete-btn" class="toolbar-btn" title="Delete the selected decoration or part (Del)" disabled><i class="bi bi-trash"></i></button>
                         <button id="prospect-finish-btn" class="toolbar-btn" title="Finish the polyline (Enter)" style="display: none;"><i class="bi bi-check-lg"></i></button>
                     </div>
@@ -1664,6 +1692,8 @@
                         <p><strong>Polygon Mode:</strong> Manually draw a polygon mask by clicking vertices.</p>
                         <p><strong>Edit Mask:</strong> Convert mask to an editable polygon to fine-tune vertices.</p>
                         <p><strong>Rotation Center:</strong> Set the symmetry axis for profile mirroring.</p>
+                        <p><strong>Suggest segments:</strong> finds the closed shapes of the drawing without SAM2 (profile, prospect, handles), each with a likely category; click one to use it.</p>
+                        <p><strong>Category menu:</strong> when a mask appears, a menu next to it lists the categories: one click adds the segment (a Handle waits for its opening to be checked).</p>
                     </div>
                 </div>
                 <div class="help-step">
@@ -1713,28 +1743,28 @@
                     <span class="help-step-number">1</span>
                     <div class="help-step-content">
                         <h4>Shading</h4>
-                        <p>Stippling or a grey tone, generated from the Profile revolved around the rotation center. Move the light and the sliders; the shading updates live.</p>
+                        <p>Pick the Element (a Prospect, or the side view of a handle), then Stipple or Tone. The shading comes from the Profile revolved around the rotation center; the sliders set the light and the contrast. <em>Level the top to the rim line</em> cuts the top of the outline and its shading at the diameter line (the traced outline stays in the file, hidden). <em>Mark fracture</em> first finds the fractures on the scan by itself (white areas closed off along the outline, with the outline as their border there; <em>Find fractures on the scan</em> looks again); to add one, draw the break line across the prospect, from outside to outside or from the outline to the outline (the part inside cuts off the fracture, on the smaller side), or click a white area closed by its break line. Its break line is drawn like the outline. They stay white (select one and press Del to remove it).</p>
                     </div>
                 </div>
                 <div class="help-step">
                     <span class="help-step-number">2</span>
                     <div class="help-step-content">
                         <h4>Decorations</h4>
-                        <p>Pick a brush (groove, double groove, oval or dot impressions), then draw its path: Band for a horizontal line across the vessel, Polyline for zig-zags, Freehand with a pen or mouse. Everything is clipped to the outline.</p>
+                        <p>Pick a Brush, then a Path: Band (a horizontal line across the vessel), Polyline, Freehand or Single mark (impression brushes only), and draw. Everything is clipped to the outline. With a decoration selected, the Brush panel and the brush buttons change that decoration.</p>
                     </div>
                 </div>
                 <div class="help-step">
                     <span class="help-step-number">3</span>
                     <div class="help-step-content">
                         <h4>Handles</h4>
-                        <p>Handles traced in the Handle layer appear in the element list: pick one to shade its side view (adjust the edge rounding). On the vessel, the Handles panel derives the front view from it: choose the handle, then tap its outline on the original drawing (its two ends and its sides; it can be asymmetric), and adjust the edge rounding, the arch shading and the shadow on the wall. Horizontal handles and lugs can be placed as a default shape and shaped in the 3D views (button in the toolbar): drag the crest points in the top view, then adopt the outline to edit it. The views show the vessel and the part as one quad mesh, with the part rising out of the wall (the grid button shows or hides the quads, the slider sets their size). All the elements of the drawing are shown together; click one to work on it.</p>
+                        <p>New part: choose the Type and the Side view (the section drawn next to the profile), then Trace outline on the drawing or Place shape. Selected part: its own settings, and the 3D views open under the canvas to shape it.</p>
                     </div>
                 </div>
                 <div class="help-step">
                     <span class="help-step-number">4</span>
                     <div class="help-step-content">
-                        <h4>Edit and save</h4>
-                        <p>Select a decoration to move it, drag its vertices or change its brush settings. Save to Project writes the SVG; reopening it keeps shading and decorations editable. On a tablet, two fingers pan and zoom; after the pen is used, one finger only pans.</p>
+                        <h4>Saving</h4>
+                        <p>Every change is saved to the project after a moment (Ctrl+S saves at once); reopening keeps everything editable. Keys 1, 2 and 3 switch phase.</p>
                     </div>
                 </div>
             </div>

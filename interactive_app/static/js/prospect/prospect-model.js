@@ -33,7 +33,10 @@
             // { id, part, points: [[x, y], ...] (its outline on the drawing, tapped by the user),
             //   roundness, bend, shadow }
             fronts: [],
-            decorations: []           // { id, brush, params, points: [[x, y], ...], clip }
+            decorations: [],          // { id, brush, params, points: [[x, y], ...], clip }
+            levelTop: true,           // the top of the prospect sits on the rim (diameter) line
+            fractures: [],            // { id, ring: [[x, y], ...] }: white areas of the drawing, never shaded
+            fracturesDetected: false  // the scan was searched for them once (then they are the user's to edit)
         };
     }
 
@@ -55,6 +58,9 @@
                 delete f.lumeTrace;
             }
             model.decorations = Array.isArray(saved.decorations) ? saved.decorations : [];
+            if (typeof saved.levelTop === 'boolean') model.levelTop = saved.levelTop;
+            model.fracturesDetected = saved.fracturesDetected === true;
+            model.fractures = Array.isArray(saved.fractures) ? saved.fractures.filter(f => Array.isArray(f.ring) && f.ring.length >= 3) : [];
         } catch (e) {
             console.warn('Prospect model could not be read, using defaults:', e);
         }
@@ -124,6 +130,7 @@
     function writeArt(elementGroup, model, rendered) {
         const doc = elementGroup.ownerDocument;
         elementGroup.querySelectorAll('g.prospect-art, g.shading').forEach(g => g.parentNode.removeChild(g));
+        elementGroup.querySelectorAll('path[data-levelled]').forEach(p => { p.removeAttribute('display'); p.removeAttribute('data-levelled'); });
 
         const safeId = model.element.replace(/^element_/, '');
         const art = el(doc, 'g', { class: 'prospect-art', id: `prospect_art_${safeId}` });
@@ -165,6 +172,23 @@
             for (const pl of rendered.frontEdges) {
                 const pts = window.ProspectGeometry.ribbon(pl, pl.w);
                 g.appendChild(el(doc, 'path', { d: pts.map((p, i) => `${i ? 'L' : 'M'} ${fmt(p.x)} ${fmt(p.y)}`).join(' ') + ' Z' }));
+            }
+            art.appendChild(g);
+        }
+
+        // The outline with its top levelled to the rim takes the place of the traced one, which stays in the
+        // file (hidden) as the source; no stroke of its own, so it keeps the outline's line weight
+        if (rendered.levelled) {
+            rendered.levelled.el.setAttribute('display', 'none');
+            rendered.levelled.el.setAttribute('data-levelled', 'true');
+            art.appendChild(el(doc, 'path', { class: 'levelled-outline', d: rendered.levelled.d, fill: 'none' }));
+        }
+
+        // Break lines of the fractures: no stroke of their own, so they take the outline's (and its line weight)
+        if (rendered.fractureEdges && rendered.fractureEdges.length) {
+            const g = el(doc, 'g', { class: 'fracture-edges', id: `${safeId}_fracture_edges`, fill: 'none' });
+            for (const line of rendered.fractureEdges) {
+                g.appendChild(el(doc, 'path', { d: line.map((p, i) => `${i ? 'L' : 'M'} ${fmt(p.x)} ${fmt(p.y)}`).join(' ') }));
             }
             art.appendChild(g);
         }

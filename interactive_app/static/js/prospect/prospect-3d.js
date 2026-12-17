@@ -401,7 +401,7 @@
             ['prospect-sec-sym', 'prospect-sec-clear', 'prospect-sec-reset'].forEach(id => show(id, editable));
             const title = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
             title('prospect-side-title', pf.axis === 'x' ? 'Section across' : 'Side');
-            title('prospect-top-title', pf.axis === 'x' ? 'From above and below' : 'From above');
+            title('prospect-top-title', pf.axis === 'x' ? 'Above / below' : 'From above');
             title('prospect-view-slice-label', pf.axis === 'x' ? 'Position' : 'Height');
         }
 

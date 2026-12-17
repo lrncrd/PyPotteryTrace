@@ -1165,34 +1165,38 @@ class VectorizationHandler:
         height: int,
         epsilon: float = 1.5,
         smoothing_factor: float = 0.3,
-        tol: float = 30.0
+        tol: float = 30.0,
+        min_run: Optional[int] = None
     ) -> bool:
         """
-        If the prospect outline reaches a mirrored profile, the profile becomes its outer side.
-        Rewrites element['paths'] and its svg_file. Returns True if something was merged.
+        If the outline of the element (a prospect, or a part against the wall) runs along one of the profiles,
+        that profile becomes its side there. Rewrites element['paths'] and its svg_file, keeping the openings
+        (the paths after the outline). Returns True if something was merged.
         """
         outline = element.get('stats', {}).get('outline')
         if outline is None:
             return False
         merged = outline
         for profile in mirrored_profiles:
-            result = merge_outline_with_profile(merged, profile, tol)
+            result = merge_outline_with_profile(merged, profile, tol, min_run)
             if result is not None:
                 merged = result
         if merged is outline:
             return False
         simplified = rdp(merged, epsilon=epsilon)
         d = smooth_path_to_bezier(simplified, smoothing_factor) if smoothing_factor > 0 else create_simple_path(simplified)
+        openings = element.get('paths', [])[1:]
         svg_file = element.get('svg_file')
         if svg_file:
             dwg = svgwrite.Drawing(svg_file, size=(f'{width}px', f'{height}px'), profile='full')
             group = dwg.g(id='lines', stroke='black', stroke_width=1, fill='none')
-            group.add(dwg.path(d=d + " Z"))
+            for path_d in [d + " Z"] + openings:
+                group.add(dwg.path(d=path_d))
             dwg.add(group)
             dwg.save()
             element['paths'] = self._extract_paths_from_svg(svg_file)
         else:
-            element['paths'] = [d + " Z"]
+            element['paths'] = [d + " Z"] + openings
         element['stats']['outline'] = merged
         return True
 
